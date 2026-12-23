@@ -1,0 +1,25 @@
+# Gradle & Android build outputs
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Keystores & signing secrets
+*.jks
+*.keystore
+signing.properties
+
+# Native third-party sources, build artifacts, and prebuilt binaries
+native/third_party/src/
+native/third_party/build/
+native/third_party/prebuilt/
+native/third_party/downloads/
+
+# Temporary / generated logs
+*.log
+*.tmp
