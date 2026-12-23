@@ -99,6 +99,12 @@ android {
             )
         }
     }
+
+    lint {
+        // Upstream Fooyin .ts locale catalogs are partially translated; Qt plural forms
+        // map imperfectly to Android CLDR quantity rules.
+        disable += setOf("MissingTranslation", "MissingQuantity", "ImpliedQuantity")
+    }
 }
 
 dependencies {
