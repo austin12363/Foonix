@@ -29,6 +29,10 @@ android {
 
 dependencies {
     api(project(":core:model"))
+    api(project(":core:scripting"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.bundles.compose)
+    implementation(libs.coil.compose)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
 }
