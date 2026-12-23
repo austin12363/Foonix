@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
  */
 class LibraryScanService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var lastNotifyMs: Long = 0L
 
     private val container: FoonixAppContainer
         get() = (application as FoonixApplication).container
@@ -32,36 +34,45 @@ class LibraryScanService : Service() {
             text = getString(R.string.state_scanning),
             ongoing = true,
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, initial)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, initial)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "startForeground failed; continuing scan without foreground notification", err)
         }
 
         val nm = getSystemService(NotificationManager::class.java)
         serviceScope.launch {
             val result = container.scanAllLibraryDirectories { progress ->
                 if (progress.isScanning) {
-                    nm?.notify(
-                        NOTIFICATION_ID,
-                        buildNotification(
-                            text = getString(
-                                R.string.state_scan_progress,
-                                progress.scannedCount,
-                                progress.currentPath.ifBlank { "…" },
-                            ),
-                            ongoing = true,
-                        ),
-                    )
+                    val now = System.currentTimeMillis()
+                    if (now - lastNotifyMs >= 300L) {
+                        lastNotifyMs = now
+                        runCatching {
+                            nm?.notify(
+                                NOTIFICATION_ID,
+                                buildNotification(
+                                    text = getString(
+                                        R.string.state_scan_progress,
+                                        progress.scannedCount,
+                                        progress.currentPath.ifBlank { "…" },
+                                    ),
+                                    ongoing = true,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
-            val summary = if (result.lastError != null) {
-                result.lastError
-            } else {
-                "Scanned ${result.scannedCount} tracks"
+            val summary = result.lastError
+                ?: "Found ${result.totalLibraryTracks} tracks (${result.scannedCount} updated)"
+            runCatching {
+                nm?.notify(NOTIFICATION_ID, buildNotification(text = summary, ongoing = false))
             }
-            nm?.notify(NOTIFICATION_ID, buildNotification(text = summary, ongoing = false))
-            stopForeground(STOP_FOREGROUND_DETACH)
+            runCatching { stopForeground(STOP_FOREGROUND_DETACH) }
             stopSelf()
         }
         return START_NOT_STICKY
@@ -93,14 +104,24 @@ class LibraryScanService : Service() {
     }
 
     companion object {
+        private const val TAG = "LibraryScanService"
         private const val NOTIFICATION_ID = 2002
 
         fun start(context: Context) {
             val intent = Intent(context, LibraryScanService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            val started = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.isSuccess
+            if (!started) {
+                Log.w(TAG, "Foreground service start blocked; falling back to in-process scan")
+                val app = context.applicationContext as? FoonixApplication ?: return
+                app.container.appScope.launch {
+                    app.container.scanAllLibraryDirectories()
+                }
             }
         }
     }

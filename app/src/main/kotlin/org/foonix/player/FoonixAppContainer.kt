@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import org.foonix.core.database.EncoderProfileRepository
 import org.foonix.core.database.FoonixDatabase
@@ -53,7 +56,9 @@ import java.util.concurrent.TimeUnit
 data class ScanProgressState(
     val isScanning: Boolean = false,
     val scannedCount: Int = 0,
+    val totalLibraryTracks: Int = 0,
     val currentPath: String = "",
+    val statusText: String = "",
     val cueFilesFound: Int = 0,
     val archivesFound: Int = 0,
     val lastError: String? = null,
@@ -81,7 +86,10 @@ class FoonixAppContainer(val context: Context) {
     // Storage & Metadata
     val storageAccessManager: StorageAccessManager = StorageAccessManager(context)
     val tagLibReader: TagLibReaderAdapter = TagLibReaderAdapter()
-    val libraryScanner: LibraryScanner = LibraryScanner(tagReader = tagLibReader)
+    val libraryScanner: LibraryScanner = LibraryScanner(
+        tagReader = tagLibReader,
+        archiveEntryLister = { archivePath -> listArchiveEntryNames(archivePath) },
+    )
     val coverArtRepository: CoverArtRepository = CoverArtRepository(
         context = context,
         embeddedExtractor = EmbeddedArtExtractor { path -> tagLibReader.readEmbeddedArt(path) },
@@ -207,61 +215,248 @@ class FoonixAppContainer(val context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    fun listArchiveEntryNames(archivePath: String): List<String> {
+        val raw = FoonixNativeBridge.listArchiveEntries(archivePath)
+        if (raw.isBlank() || raw == "[]") return emptyList()
+        return runCatching {
+            Json.parseToJsonElement(raw).jsonArray.mapNotNull { el ->
+                runCatching { el.jsonPrimitive.content }.getOrNull()
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun scanAllLibraryDirectories(
         onProgress: (ScanProgressState) -> Unit = {},
     ): ScanProgressState {
         if (_scanProgress.value.isScanning) return _scanProgress.value
-        val startState = ScanProgressState(isScanning = true, currentPath = "Preparing…")
+
+        val dirs = database.libraryDirDao().getAll().map { it.toDomain() }.filter { it.isEnabled }
+        val hasAllFiles = storageAccessManager.hasAllFilesAccess()
+        val hasMedia = storageAccessManager.hasMediaAudioPermission()
+        if (dirs.isEmpty() && !hasAllFiles && !hasMedia) {
+            val err = ScanProgressState(
+                isScanning = false,
+                totalLibraryTracks = runCatching { database.trackDao().count() }.getOrDefault(0),
+                lastError = "Grant storage permission or add a music folder to scan.",
+            )
+            _scanProgress.value = err
+            onProgress(err)
+            return err
+        }
+
+        val startState = ScanProgressState(
+            isScanning = true,
+            currentPath = "Preparing…",
+            statusText = "Preparing library scan…",
+        )
         _scanProgress.value = startState
         onProgress(startState)
 
         return try {
-            val dirs = database.libraryDirDao().getAll().map { it.toDomain() }.filter { it.isEnabled }
-            val existingByKey = trackRepository.getAllTracks().associateBy { it.uniqueKey }
+            val existingByKey = trackRepository.getAllTracks().associateBy { it.uniqueKey }.toMutableMap()
             var totalAdded = 0
             var totalCues = 0
             var totalArchives = 0
 
-            for (dir in dirs) {
-                val scanningState = ScanProgressState(
-                    isScanning = true,
-                    scannedCount = totalAdded,
-                    currentPath = dir.name.ifBlank { dir.path },
-                    cueFilesFound = totalCues,
-                    archivesFound = totalArchives,
-                )
-                _scanProgress.value = scanningState
-                onProgress(scanningState)
-
-                val tracks: List<Track>
-                if (dir.isSaf && !dir.treeUri.isNullOrBlank()) {
-                    val docTree = storageAccessManager.documentTreeFromUri(Uri.parse(dir.treeUri))
-                    tracks = if (docTree != null) {
-                        libraryScanner.scanDocumentTree(docTree, libraryId = dir.id)
-                    } else emptyList()
-                } else {
-                    val result = libraryScanner.scanDirectory(dir, existingByKey)
-                    tracks = result.addedOrUpdated
-                    totalCues += result.cueFilesFound
-                    totalArchives += result.archivesFound
+            suspend fun upsertChunked(tracks: List<Track>) {
+                tracks.chunked(200).forEach { chunk ->
+                    trackRepository.upsertTracks(chunk)
+                    chunk.forEach { existingByKey[it.uniqueKey] = it }
                 }
-
-                if (tracks.isNotEmpty()) {
-                    trackRepository.upsertTracks(tracks)
-                    totalAdded += tracks.size
-                }
-                database.libraryDirDao().upsert(
-                    dir.copy(
-                        lastScannedMs = System.currentTimeMillis(),
-                        trackCount = tracks.size,
-                    ).toEntity(),
-                )
             }
 
+            if (dirs.isEmpty()) {
+                // No explicit folders configured — scan MediaStore audio first (works on both
+                // READ_MEDIA_AUDIO and MANAGE_EXTERNAL_STORAGE).
+                if (hasMedia || hasAllFiles) {
+                    val msProgress = ScanProgressState(
+                        isScanning = true,
+                        scannedCount = totalAdded,
+                        currentPath = "Device MediaStore",
+                        statusText = "Scanning MediaStore audio…",
+                    )
+                    _scanProgress.value = msProgress
+                    onProgress(msProgress)
+
+                    val msResult = libraryScanner.scanMediaStore(
+                        context = context,
+                        filterDirPath = null,
+                        existingByKey = existingByKey,
+                        libraryId = 0L,
+                        onFileScanned = { count, name ->
+                            val p = ScanProgressState(
+                                isScanning = true,
+                                scannedCount = totalAdded + count,
+                                currentPath = name,
+                                statusText = "Scanning MediaStore…",
+                            )
+                            _scanProgress.value = p
+                            onProgress(p)
+                        },
+                    )
+                    if (msResult.addedOrUpdated.isNotEmpty()) {
+                        upsertChunked(msResult.addedOrUpdated)
+                        totalAdded += msResult.addedOrUpdated.size
+                    }
+                }
+
+                // With All Files Access, also scan standard folders to pick up CUE sheets,
+                // tracker/game music, and audio inside archives missed by MediaStore.
+                if (hasAllFiles) {
+                    val standardRoots = listOf(
+                        "/storage/emulated/0/Music",
+                        "/storage/emulated/0/Download",
+                        "/storage/emulated/0/Audiobooks",
+                    ).map(::File).filter { it.exists() && it.isDirectory && it.listFiles() != null }
+
+                    for (stdDir in standardRoots) {
+                        val pseudoDir = LibraryDirectory(
+                            id = 0L,
+                            name = stdDir.name,
+                            path = stdDir.absolutePath,
+                        )
+                        val result = libraryScanner.scanDirectory(
+                            directory = pseudoDir,
+                            existingByKey = existingByKey,
+                            onFileScanned = { count, name ->
+                                val p = ScanProgressState(
+                                    isScanning = true,
+                                    scannedCount = totalAdded + count,
+                                    currentPath = name,
+                                    statusText = "Scanning ${stdDir.name}…",
+                                    cueFilesFound = totalCues,
+                                    archivesFound = totalArchives,
+                                )
+                                _scanProgress.value = p
+                                onProgress(p)
+                            },
+                        )
+                        totalCues += result.cueFilesFound
+                        totalArchives += result.archivesFound
+                        if (result.addedOrUpdated.isNotEmpty()) {
+                            upsertChunked(result.addedOrUpdated)
+                            totalAdded += result.addedOrUpdated.size
+                        }
+                    }
+                }
+            } else {
+                for (dir in dirs) {
+                    val dirLabel = dir.name.ifBlank { dir.path }
+                    val scanningState = ScanProgressState(
+                        isScanning = true,
+                        scannedCount = totalAdded,
+                        currentPath = dirLabel,
+                        statusText = "Scanning $dirLabel…",
+                        cueFilesFound = totalCues,
+                        archivesFound = totalArchives,
+                    )
+                    _scanProgress.value = scanningState
+                    onProgress(scanningState)
+
+                    val posixFile = if (!dir.path.startsWith("content://")) File(dir.path) else null
+                    val posixEntries = runCatching {
+                        if (posixFile != null && posixFile.exists() && posixFile.isDirectory) {
+                            posixFile.listFiles()
+                        } else null
+                    }.getOrNull()
+                    val canUsePosix = posixEntries != null && (hasAllFiles || posixEntries.isNotEmpty())
+
+                    val tracks: List<Track>
+                    if (canUsePosix) {
+                        // Path A: Direct native POSIX scan (fastest, supports CUE & archives)
+                        val result = libraryScanner.scanDirectory(
+                            directory = dir,
+                            existingByKey = existingByKey,
+                            onFileScanned = { count, name ->
+                                val p = ScanProgressState(
+                                    isScanning = true,
+                                    scannedCount = totalAdded + count,
+                                    currentPath = name,
+                                    statusText = "Scanning $dirLabel…",
+                                    cueFilesFound = totalCues,
+                                    archivesFound = totalArchives,
+                                )
+                                _scanProgress.value = p
+                                onProgress(p)
+                            },
+                        )
+                        tracks = result.addedOrUpdated
+                        totalCues += result.cueFilesFound
+                        totalArchives += result.archivesFound
+                        result.removedPaths.forEach { removedPath ->
+                            val cleanPath = removedPath.substringBefore('#')
+                            database.trackDao().deleteByPath(cleanPath)
+                            existingByKey.remove(removedPath)
+                        }
+                    } else if (!dir.treeUri.isNullOrBlank()) {
+                        // Path B: SAF DocumentFile fallback (SD cards & scoped storage)
+                        val docTree = runCatching {
+                            storageAccessManager.documentTreeFromUri(Uri.parse(dir.treeUri))
+                        }.getOrNull()
+                        tracks = if (docTree != null) {
+                            libraryScanner.scanDocumentTree(
+                                context = context,
+                                root = docTree,
+                                libraryId = dir.id,
+                                existingByKey = existingByKey,
+                                onFileScanned = { count, name ->
+                                    val p = ScanProgressState(
+                                        isScanning = true,
+                                        scannedCount = totalAdded + count,
+                                        currentPath = name,
+                                        statusText = "Scanning $dirLabel (SAF)…",
+                                    )
+                                    _scanProgress.value = p
+                                    onProgress(p)
+                                },
+                            )
+                        } else {
+                            emptyList()
+                        }
+                    } else if (hasMedia) {
+                        // Path C: MediaStore fallback scoped to this directory path
+                        val msResult = libraryScanner.scanMediaStore(
+                            context = context,
+                            filterDirPath = dir.path,
+                            existingByKey = existingByKey,
+                            libraryId = dir.id,
+                            onFileScanned = { count, name ->
+                                val p = ScanProgressState(
+                                    isScanning = true,
+                                    scannedCount = totalAdded + count,
+                                    currentPath = name,
+                                    statusText = "Scanning $dirLabel (MediaStore)…",
+                                )
+                                _scanProgress.value = p
+                                onProgress(p)
+                            },
+                        )
+                        tracks = msResult.addedOrUpdated
+                    } else {
+                        tracks = emptyList()
+                    }
+
+                    if (tracks.isNotEmpty()) {
+                        upsertChunked(tracks)
+                        totalAdded += tracks.size
+                    }
+                    val actualCount = database.trackDao().getByLibraryId(dir.id).size
+                    database.libraryDirDao().upsert(
+                        dir.copy(
+                            lastScannedMs = System.currentTimeMillis(),
+                            trackCount = actualCount,
+                        ).toEntity(),
+                    )
+                }
+            }
+
+            val totalLibrary = database.trackDao().count()
             val done = ScanProgressState(
                 isScanning = false,
                 scannedCount = totalAdded,
+                totalLibraryTracks = totalLibrary,
                 currentPath = "",
+                statusText = "Found $totalLibrary tracks",
                 cueFilesFound = totalCues,
                 archivesFound = totalArchives,
             )
@@ -269,7 +464,11 @@ class FoonixAppContainer(val context: Context) {
             onProgress(done)
             done
         } catch (t: Throwable) {
-            val err = ScanProgressState(isScanning = false, lastError = t.message ?: "Scan failed")
+            val err = ScanProgressState(
+                isScanning = false,
+                totalLibraryTracks = runCatching { database.trackDao().count() }.getOrDefault(0),
+                lastError = t.message ?: "Scan failed",
+            )
             _scanProgress.value = err
             onProgress(err)
             err

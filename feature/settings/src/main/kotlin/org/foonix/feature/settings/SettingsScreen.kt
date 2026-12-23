@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
@@ -135,6 +136,7 @@ fun SettingsScreen(
     onRescanExternalPlugins: () -> Unit = {},
     onToggleExternalPlugin: (String, Boolean) -> Unit = { _, _ -> },
     onAddLibraryFolder: () -> Unit = {},
+    onRemoveLibraryFolder: (LibraryDirectory) -> Unit = {},
     onRescanLibrary: () -> Unit = {},
     onRequestAllFilesAccess: () -> Unit = {},
     onRequestMediaAudioPermission: () -> Unit = {},
@@ -191,7 +193,7 @@ fun SettingsScreen(
             val subMod = Modifier.fillMaxSize().padding(padding)
             when (page) {
                 SettingsPage.GENERAL -> GeneralSettingsPage(state, subMod)
-                SettingsPage.LIBRARY -> LibrarySettingsPage(state, onAddLibraryFolder, onRescanLibrary, subMod)
+                SettingsPage.LIBRARY -> LibrarySettingsPage(state, onAddLibraryFolder, onRemoveLibraryFolder, onRescanLibrary, subMod)
                 SettingsPage.STORAGE -> StoragePermissionsPage(state, onRequestAllFilesAccess, onRequestMediaAudioPermission, subMod)
                 SettingsPage.PLAYBACK -> PlaybackSettingsPage(state, onUpdateOutputConfig, subMod)
                 SettingsPage.OUTPUT -> AudioOutputPage(state.outputConfig, onUpdateOutputConfig, subMod)
@@ -239,7 +241,13 @@ private fun GeneralSettingsPage(state: SettingsUiState, modifier: Modifier) {
 }
 
 @Composable
-private fun LibrarySettingsPage(state: SettingsUiState, onAdd: () -> Unit, onRescan: () -> Unit, modifier: Modifier) {
+private fun LibrarySettingsPage(
+    state: SettingsUiState,
+    onAdd: () -> Unit,
+    onRemove: (LibraryDirectory) -> Unit,
+    onRescan: () -> Unit,
+    modifier: Modifier,
+) {
     var watch by remember { mutableStateOf(state.watchLibraryChanges) }
     var autoScan by remember { mutableStateOf(state.autoScanOnStartup) }
     var excludes by remember { mutableStateOf(state.excludePatterns) }
@@ -248,11 +256,26 @@ private fun LibrarySettingsPage(state: SettingsUiState, onAdd: () -> Unit, onRes
             Button(onClick = onAdd) { Text("Add Folder") }
             OutlinedButton(onClick = onRescan) { Text("Rescan Now") }
         }
+        if (state.libraryDirs.isEmpty()) {
+            Text(
+                "No folders added — Rescan Now will scan device MediaStore audio, or tap Add Folder for specific directories/SD cards.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         state.libraryDirs.forEach { dir ->
             Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(dir.name, style = MaterialTheme.typography.titleSmall)
-                    Text("${dir.path} · ${dir.trackCount} tracks${if (dir.isSaf) " (SAF)" else ""}", style = MaterialTheme.typography.labelSmall)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(dir.name, style = MaterialTheme.typography.titleSmall)
+                        Text("${dir.path} · ${dir.trackCount} tracks${if (dir.isSaf) " (SAF)" else ""}", style = MaterialTheme.typography.labelSmall)
+                    }
+                    IconButton(onClick = { onRemove(dir) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Remove folder")
+                    }
                 }
             }
         }

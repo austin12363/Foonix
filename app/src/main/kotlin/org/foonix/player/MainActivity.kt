@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
@@ -56,6 +57,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -104,7 +106,9 @@ import org.foonix.core.model.Track
 import org.foonix.core.model.TrackVerificationResult
 import org.foonix.core.model.WaveBarData
 import org.foonix.core.plugins.ScrobblerAccountConfig
+import org.foonix.core.storage.CueParser
 import org.foonix.core.storage.PlaylistCodec
+import org.foonix.feature.library.defaultListDirectoryEntries
 import org.foonix.feature.converter.ConversionQueueScreen
 import org.foonix.feature.converter.ConverterDefaults
 import org.foonix.feature.converter.ConverterSetupScreen
@@ -196,6 +200,7 @@ class MainActivity : AppCompatActivity() {
 
     // Permission & SAF state triggers
     private val permissionTick = mutableStateOf(0)
+    private var lastHadAllFilesAccess = false
     private var volumeKeyLongPressEnabled = true
     private var volumeKeySkipDelayMs = 450L
     private var volumeKeySkipTriggered = false
@@ -212,6 +217,7 @@ class MainActivity : AppCompatActivity() {
         permissionTick.value++
         if (granted) {
             Toast.makeText(this, getString(R.string.storage_status_granted), Toast.LENGTH_SHORT).show()
+            LibraryScanService.start(this)
         }
     }
 
@@ -228,12 +234,13 @@ class MainActivity : AppCompatActivity() {
             val name = doc?.name ?: uri.lastPathSegment ?: "Music"
             lifecycleScope.launch {
                 val pathHint = resolveTreePathHint(uri)
+                val hasAllFiles = container.storageAccessManager.hasAllFilesAccess()
                 container.addLibraryDirectory(
                     LibraryDirectory(
                         name = name,
                         path = pathHint,
                         treeUri = uri.toString(),
-                        isSaf = pathHint.startsWith("content://"),
+                        isSaf = !hasAllFiles || pathHint.startsWith("content://"),
                         isEnabled = true,
                         watchEnabled = true,
                     ),
@@ -247,6 +254,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lastHadAllFilesAccess = container.storageAccessManager.hasAllFilesAccess()
 
         // Ensure playback service is started for MediaSession / lockscreen integration
         runCatching { startService(Intent(this, FoonixPlaybackService::class.java)) }
@@ -294,7 +302,16 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
                 onPickFolder = { openDocumentTreeLauncher.launch(null) },
-                onStartScan = { LibraryScanService.start(this) },
+                onStartScan = {
+                    val hasAll = container.storageAccessManager.hasAllFilesAccess()
+                    val hasMedia = container.storageAccessManager.hasMediaAudioPermission()
+                    if (!hasAll && !hasMedia && container.storageAccessManager.persistedTreeUris().isEmpty()) {
+                        statusMessageState.value = "Grant storage permission or add a music folder first"
+                        requestMediaAudioPermission.launch(container.storageAccessManager.runtimeAudioPermission())
+                    } else {
+                        LibraryScanService.start(this)
+                    }
+                },
                 onStartConversion = { request ->
                     container.converterController.start(request)
                     ConverterForegroundService.start(this)
@@ -327,7 +344,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val nowHasAllFiles = container.storageAccessManager.hasAllFilesAccess()
+        val justGrantedAllFiles = !lastHadAllFilesAccess && nowHasAllFiles
+        lastHadAllFilesAccess = nowHasAllFiles
         permissionTick.value++
+        if (justGrantedAllFiles) {
+            lifecycleScope.launch {
+                if (container.trackRepository.getAllTracks().isEmpty()) {
+                    LibraryScanService.start(this@MainActivity)
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -430,10 +457,20 @@ class MainActivity : AppCompatActivity() {
     }.getOrNull()
 
     private fun resolveTreePathHint(uri: Uri): String {
-        val docId = uri.lastPathSegment.orEmpty()
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }
+            .getOrElse { uri.lastPathSegment.orEmpty() }
         if (docId.startsWith("primary:")) {
-            val rel = docId.removePrefix("primary:")
-            return "/storage/emulated/0/$rel".trimEnd('/')
+            val rel = docId.removePrefix("primary:").trimStart('/')
+            return if (rel.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$rel".trimEnd('/')
+        }
+        val colonIdx = docId.indexOf(':')
+        if (colonIdx > 0) {
+            val volumeId = docId.substring(0, colonIdx)
+            val rel = docId.substring(colonIdx + 1).trimStart('/')
+            val volumeRoot = File("/storage/$volumeId")
+            if (volumeRoot.exists()) {
+                return if (rel.isEmpty()) volumeRoot.absolutePath else "${volumeRoot.absolutePath}/$rel".trimEnd('/')
+            }
         }
         return uri.toString()
     }
@@ -484,10 +521,12 @@ private fun FoonixAppRoot(
     val externalPlugins by container.discoveredCompanionPlugins.collectAsState()
     val radioFavorites by container.radioBrowserService.observeFavorites().collectAsState(initial = emptyList())
     val pendingScrobbles by container.pendingScrobbles.collectAsState()
+    val scanProgress by container.scanProgress.collectAsState()
     val prefs by container.preferenceRepository.observeAll().collectAsState(initial = emptyMap())
 
     var themeConfig by remember { mutableStateOf(ThemeConfig()) }
-    var onboardingCompleted by remember { mutableStateOf(true) }
+    var onboardingCompleted by remember { mutableStateOf<Boolean?>(null) }
+    var wasScanning by remember { mutableStateOf(false) }
     var activePlaylistId by remember { mutableStateOf<Long?>(null) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showQuickDsp by remember { mutableStateOf(false) }
@@ -514,6 +553,12 @@ private fun FoonixAppRoot(
 
     val json = remember { Json { ignoreUnknownKeys = true; encodeDefaults = true } }
 
+    // Load persisted onboarding status immediately so fresh installs show QuickSetupWizard
+    LaunchedEffect(Unit) {
+        val raw = container.preferenceRepository.get("onboarding_completed", "")
+        onboardingCompleted = (raw == "true")
+    }
+
     // Sync onboarding & theme preferences once DB emits
     LaunchedEffect(prefs) {
         if (prefs.isNotEmpty()) {
@@ -524,6 +569,16 @@ private fun FoonixAppRoot(
                 }
             }
         }
+    }
+
+    // Surface scan completion / error as a Toast when a scan finishes
+    LaunchedEffect(scanProgress.isScanning, scanProgress.lastError, scanProgress.totalLibraryTracks) {
+        if (wasScanning && !scanProgress.isScanning) {
+            val msg = scanProgress.lastError
+                ?: "Scan complete: ${scanProgress.totalLibraryTracks} tracks in library"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+        wasScanning = scanProgress.isScanning
     }
 
     LaunchedEffect(statusMessage) {
@@ -616,8 +671,78 @@ private fun FoonixAppRoot(
         }
     }
 
+    val listDirectoryHybrid: (String) -> List<DirectoryBrowserEntry> = remember(libraryDirs) {
+        { path ->
+            val posix = defaultListDirectoryEntries(path)
+            if (posix.isNotEmpty()) {
+                posix
+            } else {
+                val matchingDir = libraryDirs.firstOrNull {
+                    !it.treeUri.isNullOrBlank() && (it.path == path || path.startsWith(it.path))
+                }
+                val treeUriStr = matchingDir?.treeUri ?: if (path.startsWith("content://")) path else null
+                val doc = treeUriStr?.let {
+                    runCatching { container.storageAccessManager.documentTreeFromUri(Uri.parse(it)) }.getOrNull()
+                }
+                if (doc == null) {
+                    emptyList()
+                } else {
+                    doc.listFiles().mapNotNull { child ->
+                        val name = child.name ?: return@mapNotNull null
+                        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        val kind = when {
+                            child.isDirectory -> DirectoryEntryKind.FOLDER
+                            ext in org.foonix.core.storage.LibraryScanner.ARCHIVE_EXTENSIONS -> DirectoryEntryKind.ARCHIVE
+                            ext == "cue" -> DirectoryEntryKind.CUE_SHEET
+                            ext in org.foonix.core.storage.LibraryScanner.AUDIO_EXTENSIONS -> DirectoryEntryKind.AUDIO_FILE
+                            else -> return@mapNotNull null
+                        }
+                        DirectoryBrowserEntry(
+                            name = name,
+                            path = child.uri.toString(),
+                            kind = kind,
+                            sizeBytes = if (child.isFile) child.length() else 0L,
+                        )
+                    }.sortedWith(compareBy({ it.kind.ordinal }, { it.name.lowercase() }))
+                }
+            }
+        }
+    }
+    val listArchiveBrowserEntries: (String) -> List<DirectoryBrowserEntry> = remember {
+        { archivePath ->
+            container.listArchiveEntryNames(archivePath).mapNotNull { entry ->
+                val ext = entry.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                if (ext !in org.foonix.core.storage.LibraryScanner.AUDIO_EXTENSIONS) return@mapNotNull null
+                DirectoryBrowserEntry(
+                    name = entry.substringAfterLast('/'),
+                    path = "$archivePath::$entry",
+                    kind = DirectoryEntryKind.AUDIO_FILE,
+                    parentContainerPath = archivePath,
+                )
+            }
+        }
+    }
+    val listCueBrowserTracks: (String) -> List<DirectoryBrowserEntry> = remember {
+        { cuePath ->
+            val cueFile = File(cuePath)
+            val sheet = runCatching { CueParser.parseFile(cueFile) }.getOrNull() ?: return@remember emptyList()
+            CueParser.toSubsongTracks(sheet, cuePath).map { sub ->
+                DirectoryBrowserEntry(
+                    name = "${sub.trackNumber.padStart(2, '0')} - ${sub.title.ifBlank { sub.fileName }}",
+                    path = sub.path,
+                    kind = DirectoryEntryKind.AUDIO_FILE,
+                    parentContainerPath = cuePath,
+                )
+            }
+        }
+    }
+
     FoonixTheme(config = themeConfig) {
-        if (!onboardingCompleted && allTracks.isEmpty() && libraryDirs.isEmpty()) {
+        if (onboardingCompleted == null) {
+            Surface(modifier = Modifier.fillMaxSize()) {}
+            return@FoonixTheme
+        }
+        if (onboardingCompleted == false && allTracks.isEmpty() && libraryDirs.isEmpty()) {
             QuickSetupWizard(
                 hasStoragePermission = hasMediaPerm,
                 hasAllFilesAccess = hasAllFiles,
@@ -635,7 +760,7 @@ private fun FoonixAppRoot(
                         container.preferenceRepository.set("onboarding_completed", "true")
                     }
                     onboardingCompleted = true
-                    if (libraryDirs.isNotEmpty()) onStartScan()
+                    if (libraryDirs.isNotEmpty() || hasAllFiles || hasMediaPerm) onStartScan()
                 },
                 presetPreview = { preset, mod -> LayoutMiniPreview(preset, modifier = mod) },
             )
@@ -712,6 +837,9 @@ private fun FoonixAppRoot(
                         val idx = audioSiblings.indexOfFirst { it.path == entry.path }.coerceAtLeast(0)
                         if (mapped.isNotEmpty()) playTrackList(mapped, idx)
                     },
+                    onListDirectory = listDirectoryHybrid,
+                    onListArchiveEntries = listArchiveBrowserEntries,
+                    onListCueTracks = listCueBrowserTracks,
                     modifier = mod,
                 )
                 "AlbumGallery" -> AlbumGalleryScreen(
@@ -882,11 +1010,41 @@ private fun FoonixAppRoot(
                         }
                     },
                 ) { innerPadding ->
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding),
                     ) {
+                        AnimatedVisibility(visible = scanProgress.isScanning) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    Text(
+                                        text = buildString {
+                                            append(scanProgress.statusText.ifBlank { "Scanning library…" })
+                                            append(" · ")
+                                            append(scanProgress.scannedCount)
+                                            if (scanProgress.currentPath.isNotBlank()) {
+                                                append(" · ")
+                                                append(scanProgress.currentPath)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
                         when (currentRoute) {
                             AppRoute.HOME -> LayoutRenderer(
                                 layout = activeLayout,
@@ -917,6 +1075,9 @@ private fun FoonixAppRoot(
                                     val idx = audio.indexOfFirst { it.path == entry.path }.coerceAtLeast(0)
                                     if (tracks.isNotEmpty()) playTrackList(tracks, idx)
                                 },
+                                onListDirectory = listDirectoryHybrid,
+                                onListArchiveEntries = listArchiveBrowserEntries,
+                                onListCueTracks = listCueBrowserTracks,
                             )
                             AppRoute.GALLERY -> AlbumGalleryScreen(
                                 albums = albums,
@@ -1166,6 +1327,9 @@ private fun FoonixAppRoot(
                                 },
                                 onRescanExternalPlugins = { container.refreshExternalPlugins() },
                                 onAddLibraryFolder = onPickFolder,
+                                onRemoveLibraryFolder = { dir ->
+                                    scope.launch { container.trackRepository.removeLibraryDir(dir.id) }
+                                },
                                 onRescanLibrary = onStartScan,
                                 onRequestAllFilesAccess = onRequestAllFilesAccess,
                                 onRequestMediaAudioPermission = onRequestMediaPermission,
@@ -1177,6 +1341,7 @@ private fun FoonixAppRoot(
                                 onUpdateLocale = onUpdateLocale,
                             )
                         }
+                    }
                     }
                 }
 
