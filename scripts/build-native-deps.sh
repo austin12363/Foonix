@@ -341,6 +341,11 @@ build_soundtouch() {
 build_libsoxr() {
   SUBDIR= cmake_build libsoxr -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DWITH_OPENMP=OFF \
     -DWITH_LSR_BINDINGS=OFF -DWITH_DEV_TRACE=OFF
+  if [ -f "$PREFIX/lib/pkgconfig/soxr.pc" ] && ! grep -q '^libdir=' "$PREFIX/lib/pkgconfig/soxr.pc"; then
+    local tmp="$PREFIX/lib/pkgconfig/soxr.pc.tmp"
+    { printf 'prefix=${pcfiledir}/../..\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\n'
+      cat "$PREFIX/lib/pkgconfig/soxr.pc"; } > "$tmp" && mv "$tmp" "$PREFIX/lib/pkgconfig/soxr.pc"
+  fi
 }
 
 build_mpg123() {
