@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-generated from Fooyin v0.16.2 fooyin_el.ts (language="el"). -->
+<resources>
+
+    <!-- ==================== Fooyin v0.16.2 Upstream Strings ==================== -->
+    <string name="fy_dirbrowser_play">Αναπαραγωγή</string>
+    <string name="fy_dirbrowser_replace_current_playlist">Αντικατάσταση τρέχουσας λίστας αναπαραγωγής</string>
+    <string name="fy_dirbrowser_add_to_playlist">Προσθήκη σε λίστα αναπαραγωγής</string>
+    <string name="fy_dirbrowser_add_to_playback_queue">Προσθήκη στην ουρά αναπαραγωγής</string>
+    <string name="fy_dirbrowser_replace_playback_queue">Αντικατάσταση ουράς αναπαραγωγής</string>
+    <string name="fy_dirbrowser_view_mode">Λειτουργία προβολής</string>
+    <string name="fy_dirbrowser_configure">Παραμετροποίηση</string>
+    <string name="fy_dirbrowser_directory_browser">Εξερευνητής Φακέλων</string>
+    <string name="fy_dirbrowser_unchecked_items_will_be_hidden_from_th">Τα μη επιλεγμένα στοιχεία θα μείνουν κρυμμένα από το μενού πλαισίου του εξερευνητή φακέλων.</string>
+    <string name="fy_editablelayout_widget_actions">Ενέργειες γραφικού στοιχείου</string>
+    <string name="fy_editablelayout_replace">Αντικατάσταση</string>
+    <string name="fy_editablelayout_split">Διαίρεση</string>
+    <string name="fy_editablelayout_remove_split">Αφαίρεση διαίρεσης</string>
+    <string name="fy_editablelayout_copy">Αντιγραφή</string>
+    <string name="fy_editablelayout_paste">Επικόλληση</string>
+    <string name="fy_editablelayout_insert">Εισαγωγή</string>
+    <string name="fy_editablelayout_move">Μεταφορά</string>
+    <string name="fy_editablelayout_remove">Αφαίρεση</string>
+    <string name="fy_editablelayout_layout_editing">Επεξεργασία διαρρύθμισης</string>
+    <string name="fy_editablelayout_unchecked_items_will_be_hidden_from_th">Τα μη επιλεγμένα στοιχεία θα μείνουν κρυμμένα από το μενού πλαισίου της επεξεργασία διαρρύθμισης.</string>
+    <string name="fy_filterwidget_replace_current_playlist">Αντικατάσταση τρέχουσας λίστας αναπαραγωγής</string>
+    <string name="fy_filterwidget_add_to_playlist">Προσθήκη σε λίστα αναπαραγωγής</string>
+    <string name="fy_filterwidget_add_to_playback_queue">Προσθήκη στην ουρά αναπαραγωγής</string>
+    <string name="fy_filterwidget_remove_from_playback_queue">Αφαίρεση από την ουρά αναπαραγωγής</string>
+    <string name="fy_filterwidget_filter_options">Επιλογές φίλτρων</string>
+    <string name="fy_filterwidget_configure">Διαρρύθμιση</string>
+    <string name="fy_filterwidget_track_menu">Μενού κομματιού</string>
+    <string name="fy_filterwidget_library_filter">Φίλτρο Βιβλιοθήκης</string>
+    <string name="fy_filterwidget_unchecked_items_will_be_hidden_from_th">Τα μη επιλεγμένα στοιχεία θα μείνουν κρυμμένα από το μενού πλαισίου του φίλτρου βιβλιοθήκης.</string>
+    <string name="fy_fooyin_metadata">Μεταδεδομένα</string>
+    <string name="fy_fooyin_track_title">Τίτλος κομματιού</string>
+    <string name="fy_fooyin_primary_artist">Κύριος καλλιτέχνης</string>
+    <string name="fy_fooyin_album_title">Άλμπουμ</string>
+    <string name="fy_fooyin_album_artist">Καλλιτέχνης άλμπουμ</string>
+    <string name="fy_fooyin_track_number">Αριθμός κομματιού</string>
+    <string name="fy_fooyin_total_tracks_on_the_release">Συνολικά κομμάτια στην κυκλοφορία</string>
+    <string name="fy_fooyin_disc_number">Αριθμός δίσκου</string>
+    <string name="fy_fooyin_total_discs_on_the_release">Αριθμός δίσκων στην κυκλοφορία</string>
+    <string name="fy_fooyin_genres">Είδη</string>
+    <string name="fy_fooyin_composers">Συνθέτες</string>
+    <string name="fy_fooyin_performers">Εκτέλεση</string>
+    <string name="fy_fooyin_track_duration_in_seconds">Διάρκεια κομματιού σε δετερόλεπτα</string>
+    <string name="fy_fooyin_track_duration_in_milliseconds">Διάρκεια κομματιού σε μιλιδευτερόλεπτα</string>
+    <string name="fy_fooyin_comment_tag">Ετικέτα σχολίου</string>
+    <string name="fy_fooyin_release_date">Ημερομηνία κυκλοφορίας</string>
+    <string name="fy_fooyin_release_year">Έτος κυκλοφορίας</string>
+    <string name="fy_fooyin_file_size_in_bytes">Μέγεθος αρχείου σε byte</string>
+    <string name="fy_fooyin_human_readable_file_size">Αναγνώσιμο μέγεθος αρχείου</string>
+    <string name="fy_fooyin_track_bitrate">Bitrate κομματιού</string>
+    <string name="fy_fooyin_sample_rate">Ρυθμός δειγματοληψίας</string>
+    <string name="fy_fooyin_bit_depth">Βάθος bit</string>
+    <string name="fy_fooyin_first_played_timestamp">Χρονοσήμανση πρώτης αναπαραγωγής</string>
+    <string name="fy_fooyin_last_played_timestamp">Χρονοσήμανση τελευταίας αναπαραγωγής</string>
+    <string name="fy_fooyin_play_count">Πλήθος ακροάσεων</string>
+    <string name="fy_fooyin_rating_shown_as_stars">Κριτική με αστέρια</string>
+</resources>

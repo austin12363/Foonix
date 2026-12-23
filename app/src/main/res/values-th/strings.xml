@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-generated from Fooyin v0.16.2 fooyin_th.ts (language="th"). -->
+<resources>
+
+    <!-- ==================== Fooyin v0.16.2 Upstream Strings ==================== -->
+    <string name="fy_actionmanager_file">&amp;ไฟล์</string>
+    <string name="fy_actionmanager_edit">&amp;แก้ไข</string>
+    <string name="fy_actionmanager_view">&amp;ดู</string>
+    <string name="fy_actionmanager_playback">&amp;การเล่น</string>
+    <string name="fy_actionmanager_library">&amp;ไลบรารี</string>
+    <string name="fy_actionmanager_help">&amp;ช่วย</string>
+    <string name="fy_artworkpagewidget_cache">แคช</string>
+    <string name="fy_autoheaderview_auto_size_sections">ส่วนขนาดอัตโนมัติ</string>
+    <string name="fy_autoheaderview_hide_1">ซ่อน %1$s</string>
+    <string name="fy_autoheaderview_alignment">จัดตำแหน่ง</string>
+    <string name="fy_autoheaderview_left">&amp;ซ้าย</string>
+    <string name="fy_autoheaderview_centre">&amp;กลาง</string>
+    <string name="fy_autoheaderview_right" formatted="false">%ขวา</string>
+    <string name="fy_coverwidget_artwork_panel">แผงปกศิลปะ</string>
+    <string name="fy_coverwidget_artist">ศิลปิน</string>
+    <string name="fy_dirbrowser_go_up">ขึ้นไป</string>
+    <string name="fy_dirbrowser_go_back">ย้อนกลับ</string>
+    <string name="fy_dirbrowser_go_forwards">ไปข้างหน้า</string>
+    <string name="fy_dirbrowser_directory_browser_4b89f2">เบราว์เซอร์ไดเรกทอรี</string>
+    <string name="fy_dirbrowser_set_as_root_5beefe">ตั้งเป็นรูท</string>
+</resources>

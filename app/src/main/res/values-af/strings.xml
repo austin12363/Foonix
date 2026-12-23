@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-generated from Fooyin v0.16.2 fooyin_af.ts (language="af"). -->
+<resources>
+
+    <!-- ==================== Fooyin v0.16.2 Upstream Strings ==================== -->
+    <string name="fy_actionmanager_file">Lêer</string>
+    <string name="fy_actionmanager_edit">Wysig</string>
+    <string name="fy_actionmanager_view">Kyk</string>
+    <string name="fy_actionmanager_playback">Terugspeel</string>
+    <string name="fy_actionmanager_library">Biblioteek</string>
+    <string name="fy_actionmanager_help">Help</string>
+    <string name="fy_dummy_dummy">Dummy</string>
+    <string name="fy_editmenu_settings">Instellings</string>
+    <string name="fy_editablelayout_split_e74d89">Verdeel</string>
+    <string name="fy_editablelayout_move_d90e93">Skuif</string>
+    <string name="fy_editablelayout_insert_f6ed71">Invoeg</string>
+</resources>

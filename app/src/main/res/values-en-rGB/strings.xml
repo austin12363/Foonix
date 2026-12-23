@@ -1,0 +1,342 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-generated from Fooyin v0.16.2 fooyin_en_GB.ts (language="en_GB"). -->
+<resources>
+
+    <!-- ==================== Fooyin v0.16.2 Upstream Plurals ==================== -->
+    <plurals name="fy_artworkproperties_exported_artwork_to_ln_file_s">
+        <item quantity="one">Exported artwork to %d file</item>
+        <item quantity="other">Exported artwork to %d files</item>
+    </plurals>
+    <plurals name="fy_artworkproperties_exported_artwork_to_ln_file_s_some_exp">
+        <item quantity="one">Exported artwork to %d file; some exports failed</item>
+        <item quantity="other">Exported artwork to %d files; some exports failed</item>
+    </plurals>
+    <plurals name="fy_artworkrow_artwork_found_in_ln_file_s">
+        <item quantity="one">Artwork found in %d file</item>
+        <item quantity="other">Artwork found in %d files</item>
+    </plurals>
+    <plurals name="fy_artworkrow_ln_file_s_selected">
+        <item quantity="one">%d file selected</item>
+        <item quantity="other">%d files selected</item>
+    </plurals>
+    <plurals name="fy_autoplaylistdialog_ln_matching_track_s">
+        <item quantity="one">%d matching track</item>
+        <item quantity="other">%d matching tracks</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_second">
+        <item quantity="one">second</item>
+        <item quantity="other">second</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_seconds">
+        <item quantity="one">second</item>
+        <item quantity="other">seconds</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_minute">
+        <item quantity="one">minute</item>
+        <item quantity="other">minutes</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_minutes">
+        <item quantity="one">minute</item>
+        <item quantity="other">minutes</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_hour">
+        <item quantity="one">hour</item>
+        <item quantity="other">hours</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_hours">
+        <item quantity="one">hour</item>
+        <item quantity="other">hours</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_day">
+        <item quantity="one">day</item>
+        <item quantity="other">days</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_days">
+        <item quantity="one">day</item>
+        <item quantity="other">days</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_week">
+        <item quantity="one">week</item>
+        <item quantity="other">weeks</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_weeks">
+        <item quantity="one">week</item>
+        <item quantity="other">weeks</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_month">
+        <item quantity="one">month</item>
+        <item quantity="other">months</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_months">
+        <item quantity="one">month</item>
+        <item quantity="other">months</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_year">
+        <item quantity="one">year</item>
+        <item quantity="other">years</item>
+    </plurals>
+    <plurals name="fy_autoplaylistruleswidget_years">
+        <item quantity="one">year</item>
+        <item quantity="other">years</item>
+    </plurals>
+    <plurals name="fy_cdda_cddrivesettingsdialog_found_correction_1_ln_submission_s_2_a">
+        <item quantity="one">Found correction: %1$s (%3$d submission, %2$s%% agreement).</item>
+        <item quantity="other">Found correction: %1$s (%3$d submissions, %2$s%% agreement).</item>
+    </plurals>
+    <plurals name="fy_cdda_cddasectorreader_cd_read_offset_correction_padded_ln_fr">
+        <item quantity="one">CD read offset correction padded %d frame with silence before the readable audio range</item>
+        <item quantity="other">CD read offset correction padded %d frames with silence before the readable audio range</item>
+    </plurals>
+    <plurals name="fy_cdda_cddasectorreader_cd_read_offset_correction_pa_afd515">
+        <item quantity="one">CD read offset correction padded %d frame with silence after the readable audio range</item>
+        <item quantity="other">CD read offset correction padded %d frames with silence after the readable audio range</item>
+    </plurals>
+    <plurals name="fy_cdda_libcdiodrivesession_cd_extraction_corrected_ln_read_incons">
+        <item quantity="one">CD extraction corrected %d read inconsistency event</item>
+        <item quantity="other">CD extraction corrected %d read inconsistency events</item>
+    </plurals>
+    <plurals name="fy_cdda_libcdiodrivesession_cd_extraction_encountered_ln_read_erro">
+        <item quantity="one">CD extraction encountered %d read error event</item>
+        <item quantity="other">CD extraction encountered %d read error events</item>
+    </plurals>
+    <plurals name="fy_cdda_libcdiodrivesession_cd_extraction_exhausted_retries_and_co">
+        <item quantity="one">CD extraction exhausted retries and concealed %d unreadable sector event</item>
+        <item quantity="other">CD extraction exhausted retries and concealed %d unreadable sector events</item>
+    </plurals>
+    <plurals name="fy_cdda_openaudiocddialog_found_ln_audio_track_s">
+        <item quantity="one">Found %d audio track.</item>
+        <item quantity="other">Found %d audio tracks.</item>
+    </plurals>
+    <plurals name="fy_cdda_openaudiocddialog_applied_cd_text_to_ln_audio_track_s">
+        <item quantity="one">Applied CD-Text to %d audio track.</item>
+        <item quantity="other">Applied CD-Text to %d audio tracks.</item>
+    </plurals>
+    <plurals name="fy_cdda_openaudiocddialog_applied_automatic_metadata_to_ln_audio">
+        <item quantity="one">Applied automatic metadata to %d audio track.</item>
+        <item quantity="other">Applied automatic metadata to %d audio tracks.</item>
+    </plurals>
+    <plurals name="fy_cdda_openaudiocddialog_applied_metadata_to_ln_audio_track_s">
+        <item quantity="one">Applied metadata to %d audio track.</item>
+        <item quantity="other">Applied metadata to %d audio tracks.</item>
+    </plurals>
+    <plurals name="fy_convertersetupdialog_ln_dsp_s">
+        <item quantity="one">%d DSP</item>
+        <item quantity="other">%d DSPs</item>
+    </plurals>
+    <plurals name="fy_equaliser_equalisersettingswi_the_first_ln_non_empty_line_s_must_con">
+        <item quantity="one">The first %d non-empty line must contain integer values.</item>
+        <item quantity="other">The first %d non-empty lines must contain integer values.</item>
+    </plurals>
+    <plurals name="fy_equaliser_equalisersettingswi_the_preset_file_contains_ln_band_value">
+        <item quantity="one">The preset file contains %d band value.</item>
+        <item quantity="other">The preset file contains %d band values.</item>
+    </plurals>
+    <plurals name="fy_equaliser_equalisersettingswi_expected_ln_band_value_s">
+        <item quantity="one">Expected %d band value.</item>
+        <item quantity="other">Expected %d band values.</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdeletedialog_are_you_sure_you_want_to_per_bd2e21">
+        <item quantity="one">Are you sure you want to permanently delete %d track?</item>
+        <item quantity="other">Are you sure you want to permanently delete %d tracks?</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdeletedialog_are_you_sure_you_want_to_delete_ln_tra">
+        <item quantity="one">Are you sure you want to delete %d track?</item>
+        <item quantity="other">Are you sure you want to delete %d tracks?</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdialog_stopped_ln_operation_s_not_run">
+        <item quantity="one">Stopped: %d operation not run</item>
+        <item quantity="other">Stopped: %d operations not run</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdialog_pending_operation_s_ln">
+        <item quantity="one">Pending operation: %d</item>
+        <item quantity="other">Pending operations: %d</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdialog_completed_ln_operation_s">
+        <item quantity="one">Completed %d operation</item>
+        <item quantity="other">Completed %d operations</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdialog_ln_succeeded">
+        <item quantity="one">%d succeeded</item>
+        <item quantity="other">%d succeeded</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdialog_ln_failed">
+        <item quantity="one">%d failed</item>
+        <item quantity="other">%d failed</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdialog_ln_skipped">
+        <item quantity="one">%d skipped</item>
+        <item quantity="other">%d skipped</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdialog_ln_cancelled">
+        <item quantity="one">%d cancelled</item>
+        <item quantity="other">%d cancelled</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsdialog_completed_ln_operation_s_1">
+        <item quantity="one">Completed %2$d operation: %1$s</item>
+        <item quantity="other">Completed %2$d operations: %1$s</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsplugin_deleted_ln_track_s">
+        <item quantity="one">Deleted %d track</item>
+        <item quantity="other">Deleted %d tracks</item>
+    </plurals>
+    <plurals name="fy_fileops_fileopsplugin_could_not_move_ln_file_s_to_the_trash">
+        <item quantity="one">Could not move %d file to the trash. Delete them permanently?</item>
+        <item quantity="other">Could not move %d files to the trash. Delete them permanently?</item>
+    </plurals>
+    <plurals name="fy_filters_tracklistwidget_ln_track_s">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <plurals name="fy_filters_tracklistwidget_1_of_ln_track_s">
+        <item quantity="one">%1$s of %2$d track</item>
+        <item quantity="other">%1$s of %2$d tracks</item>
+    </plurals>
+    <plurals name="fy_librarymenu_ln_track_s_added">
+        <item quantity="one">%d track added</item>
+        <item quantity="other">%d tracks added</item>
+    </plurals>
+    <plurals name="fy_librarymenu_ln_track_s_updated">
+        <item quantity="one">%d track updated</item>
+        <item quantity="other">%d tracks updated</item>
+    </plurals>
+    <plurals name="fy_librarymenu_ln_track_s_removed">
+        <item quantity="one">%d track removed</item>
+        <item quantity="other">%d tracks removed</item>
+    </plurals>
+    <plurals name="fy_lyrics_lyricssearchdialog_ln_result_s">
+        <item quantity="one">%d result</item>
+        <item quantity="other">%d results</item>
+    </plurals>
+    <plurals name="fy_metadatachangesdialog_ln_metadata_change_s">
+        <item quantity="one">%d metadata change</item>
+        <item quantity="other">%d metadata changes</item>
+    </plurals>
+    <plurals name="fy_metadatachangesdialog_ln_file_s">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <plurals name="fy_metadatalookupdialog_found_ln_release_s">
+        <item quantity="one">Found %d release.</item>
+        <item quantity="other">Found %d releases.</item>
+    </plurals>
+    <plurals name="fy_metadatalookupdialog_metadata_will_be_applied_to_ln_track_s">
+        <item quantity="one">Metadata will be applied to %d track.</item>
+        <item quantity="other">Metadata will be applied to %d tracks.</item>
+    </plurals>
+    <plurals name="fy_metadatalookupdialog_ln_track_s_will_be_updated">
+        <item quantity="one">%d track will be updated.</item>
+        <item quantity="other">%d tracks will be updated.</item>
+    </plurals>
+    <plurals name="fy_metadatalookupdialog_writing_metadata_to_ln_track_s">
+        <item quantity="one">Writing metadata to %d track…</item>
+        <item quantity="other">Writing metadata to %d tracks…</item>
+    </plurals>
+    <plurals name="fy_metadatalookupdialog_ln_succeeded">
+        <item quantity="one">%d succeeded</item>
+        <item quantity="other">%d succeeded</item>
+    </plurals>
+    <plurals name="fy_metadatalookupdialog_ln_failed">
+        <item quantity="one">%d failed</item>
+        <item quantity="other">%d failed</item>
+    </plurals>
+    <plurals name="fy_metadatalookupdialog_metadata_was_updated_in_ln_track_s">
+        <item quantity="one">Metadata was updated in %d track.</item>
+        <item quantity="other">Metadata was updated in %d tracks.</item>
+    </plurals>
+    <plurals name="fy_outputpagewidget_resume_decoding_below_ln_ms">
+        <item quantity="one">Resume decoding below %d ms</item>
+        <item quantity="other">Resume decoding below %d ms</item>
+    </plurals>
+    <plurals name="fy_outputpagewidget_pause_decoding_at_ln_ms">
+        <item quantity="one">Pause decoding at %d ms</item>
+        <item quantity="other">Pause decoding at %d ms</item>
+    </plurals>
+    <plurals name="fy_playlistcontroller_remove_ln_playlist_s">
+        <item quantity="one">Remove %d playlist?</item>
+        <item quantity="other">Remove %d playlists?</item>
+    </plurals>
+    <plurals name="fy_playlistmodel_ln_track_s">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <plurals name="fy_playlistpresetspagewidget_used_by_ln_playlist_s">
+        <item quantity="one">Used by %d playlist</item>
+        <item quantity="other">Used by %d playlists</item>
+    </plurals>
+    <plurals name="fy_playlistwidget_writing_metadata_to_ln_track_s">
+        <item quantity="one">Writing metadata to %d track…</item>
+        <item quantity="other">Writing metadata to %d tracks…</item>
+    </plurals>
+    <plurals name="fy_playlistwidget_ln_track_s">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <plurals name="fy_playlistwidget_update_1_ln_playlist_s">
+        <item quantity="one">Update ‘%1$s’ (%2$d playlist)</item>
+        <item quantity="other">Update ‘%1$s’ (%2$d playlists)</item>
+    </plurals>
+    <plurals name="fy_projectm_projectmconfigdialog_ln_preset_s_found">
+        <item quantity="one">%d preset found.</item>
+        <item quantity="other">%d presets found.</item>
+    </plurals>
+    <plurals name="fy_projectm_projectmview_using_presets_from_ln_folder_s">
+        <item quantity="one">Using presets from %d folder</item>
+        <item quantity="other">Using presets from %d folders</item>
+    </plurals>
+    <plurals name="fy_propertiesdialogwidget_ln_track_s">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <plurals name="fy_propertieswriteprogress_writing_changes_to_ln_track_s">
+        <item quantity="one">Writing changes to %d track…</item>
+        <item quantity="other">Writing changes to %d tracks…</item>
+    </plurals>
+    <plurals name="fy_quicktagger_quicktaggerplugin_set_1_on_ln_track_s">
+        <item quantity="one">Set ‘%1$s’ on %2$d track?</item>
+        <item quantity="other">Set ‘%1$s’ on %2$d tracks?</item>
+    </plurals>
+    <plurals name="fy_radiobrowser_radiosearch_ln_active_filter_s">
+        <item quantity="one">%d active filter</item>
+        <item quantity="other">%d active filters</item>
+    </plurals>
+    <plurals name="fy_radiobrowser_radiostationimpo_exported_n_radio_station_s">
+        <item quantity="one">Exported %d radio station.</item>
+        <item quantity="other">Exported %d radio stations.</item>
+    </plurals>
+    <plurals name="fy_radiobrowser_radiostationimpo_imported_ln_radio_station_s_duplicates">
+        <item quantity="one">Imported %2$d radio station. Duplicates skipped: %1$s.</item>
+        <item quantity="other">Imported %2$d radio stations. Duplicates skipped: %1$s.</item>
+    </plurals>
+    <plurals name="fy_radiobrowser_radiostationimpo_imported_ln_radio_station_s">
+        <item quantity="one">Imported %d radio station.</item>
+        <item quantity="other">Imported %d radio stations.</item>
+    </plurals>
+    <plurals name="fy_searchdialog_ln_result_s">
+        <item quantity="one">%d result</item>
+        <item quantity="other">%d results</item>
+    </plurals>
+    <plurals name="fy_verificationcontroller_1_of_ln_item_s_decoded_successfully">
+        <item quantity="one">%1$s of %2$d item decoded successfully.</item>
+        <item quantity="other">%1$s of %2$d items decoded successfully.</item>
+    </plurals>
+    <plurals name="fy_verificationcontroller_ln_sample_s">
+        <item quantity="one">+%d sample</item>
+        <item quantity="other">+%d samples</item>
+    </plurals>
+    <plurals name="fy_verificationcontroller_ln_sample_s_56e040">
+        <item quantity="one">%d sample</item>
+        <item quantity="other">%d samples</item>
+    </plurals>
+    <plurals name="fy_verificationcontroller_problems_found_in_ln_item_s">
+        <item quantity="one">Problems found in %d item.</item>
+        <item quantity="other">Problems found in %d items.</item>
+    </plurals>
+    <plurals name="fy_qobject_extracted_artwork_to_ln_file_s">
+        <item quantity="one">Extracted artwork to %d file</item>
+        <item quantity="other">Extracted artwork to %d files</item>
+    </plurals>
+    <plurals name="fy_qobject_extracted_artwork_to_ln_file_s_some_ex">
+        <item quantity="one">Extracted artwork to %d file; some extractions failed</item>
+        <item quantity="other">Extracted artwork to %d files; some extractions failed</item>
+    </plurals>
+</resources>
