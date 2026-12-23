@@ -168,7 +168,7 @@ fun PluginsManagerSection(
                         }
                     }
                     Text(
-                        "Discovers external APKs declaring org.foonix.PLUGIN_SERVICE and sandboxed script plugins in /Foonix/plugins/.",
+                        "Discovers external APKs declaring org.foonix.plugin.ACTION_REGISTER and sandboxed script plugins in /Foonix/plugins/.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
