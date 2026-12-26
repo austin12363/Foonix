@@ -24,22 +24,26 @@ private class FakeNativeEngine : NativeEngineAdapter {
     var lastGainDb = 0f
     var lastDspJson = ""
     var lastEqJson = ""
+    var failNextOpen = false
+    var simulatedNativeState = PlaybackStatus.PLAYING
 
     override fun initEngine(): Boolean { initialized = true; return true }
     override fun destroyEngine() { destroyed = true }
     override fun openTrack(track: Track): Boolean {
+        if (failNextOpen) return false
         openedTrack = track
         durMs = track.durationMs
         posMs = 0L
+        simulatedNativeState = PlaybackStatus.PLAYING
         return true
     }
     override fun preloadNextTrack(track: Track): Boolean {
         preloadedTrack = track
         return true
     }
-    override fun play() { playing = true }
-    override fun pause() { playing = false }
-    override fun stop() { playing = false; posMs = 0L }
+    override fun play() { playing = true; simulatedNativeState = PlaybackStatus.PLAYING }
+    override fun pause() { playing = false; simulatedNativeState = PlaybackStatus.PAUSED }
+    override fun stop() { playing = false; posMs = 0L; simulatedNativeState = PlaybackStatus.STOPPED }
     override fun seekMs(positionMs: Long): Boolean { this.posMs = positionMs; return true }
     override fun setVolume(volume: Float) { this.vol = volume }
     override fun setOutputConfig(config: OutputConfig) {}
@@ -47,6 +51,7 @@ private class FakeNativeEngine : NativeEngineAdapter {
     override fun setReplayGain(gainDb: Float, peak: Float, preventClipping: Boolean) { lastGainDb = gainDb }
     override fun getPositionMs(): Long = posMs
     override fun getDurationMs(): Long = durMs
+    override fun getPlaybackState(): PlaybackStatus = simulatedNativeState
     override fun getAudioAnalysis(): AudioAnalysisFrame = AudioAnalysisFrame(timestampMs = 1L)
     override fun setDspChainJson(json: String): Boolean { lastDspJson = json; return true }
     override fun setEqualiserJson(json: String): Boolean { lastEqJson = json; return true }
@@ -185,5 +190,34 @@ class PlaybackControllerTest {
         assertEquals(0f, fake.vol, 0.001f)
         controller.toggleMute()
         assertEquals(0.6f, fake.vol, 0.001f)
+    }
+
+    @Test
+    fun openFailureSetsErrorAndDoesNotPlay() {
+        val fake = FakeNativeEngine().apply { failNextOpen = true }
+        val controller = PlaybackController(engine = fake, startPolling = false)
+        controller.loadPlaylist(1L, sampleTracks, startIndex = 0)
+        assertEquals(PlaybackStatus.ERROR, controller.state.value.status)
+        assertNotNull(controller.state.value.errorMessage)
+        assertFalse(fake.playing)
+    }
+
+    @Test
+    fun nativeEofAdvancesToNextTrackAndUpdateCurrentTrackReflected() {
+        val fake = FakeNativeEngine()
+        val controller = PlaybackController(engine = fake, startPolling = false)
+        controller.loadPlaylist(1L, sampleTracks, startIndex = 0)
+        assertEquals("A1", controller.state.value.currentTrack?.title)
+
+        controller.updateCurrentTrack(sampleTracks[0].copy(rating = 5f))
+        assertEquals(5f, controller.state.value.currentTrack?.rating)
+
+        // Simulate native engine reporting playing then EOF (STOPPED)
+        val sawPlaying = controller.pollAnalysisOnceForTest(false)
+        assertTrue(sawPlaying)
+        fake.simulatedNativeState = PlaybackStatus.STOPPED
+        val stillActive = controller.pollAnalysisOnceForTest(sawPlaying)
+        assertFalse(stillActive)
+        assertEquals("A2", controller.state.value.currentTrack?.title)
     }
 }

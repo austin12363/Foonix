@@ -23,16 +23,34 @@ std::shared_ptr<DspNode> DspChain::createNode(const DspNodeConfig& cfg) {
     const std::string t = toLower(cfg.type);
     std::shared_ptr<DspNode> node;
 
+    std::map<std::string, std::string> effectiveParams = cfg.params;
+
     if (t == "equaliser" || t == "equalizer" || t == "eq") {
         node = std::make_shared<EqualiserDsp>();
-    } else if (t == "soxresampler" || t == "resampler" || t == "soxr") {
+    } else if (t == "soxresampler" || t == "sox_resampler" || t == "resampler" || t == "soxr") {
         node = std::make_shared<SoxResamplerDsp>();
     } else if (t == "soundtouch" || t == "tempo" || t == "pitch") {
         node = std::make_shared<SoundTouchDsp>();
     } else if (t == "skipsilence" || t == "skip_silence") {
         node = std::make_shared<SkipSilenceDsp>();
+    } else if (t == "downmix_mono" || t == "downmixtomono") {
+        node = std::make_shared<ChannelMixDsp>();
+        effectiveParams.try_emplace("mode", "downmix_mono");
+    } else if (t == "downmix_stereo" || t == "downmixtostereo" || t == "crossfeed") {
+        node = std::make_shared<ChannelMixDsp>();
+        effectiveParams.try_emplace("mode", "downmix_stereo");
+    } else if (t == "mono_to_stereo" || t == "monotostereo") {
+        node = std::make_shared<ChannelMixDsp>();
+        effectiveParams.try_emplace("mode", "mono_to_stereo");
+    } else if (t == "reverse_stereo" || t == "reversestereo") {
+        node = std::make_shared<ChannelMixDsp>();
+        effectiveParams.try_emplace("mode", "reverse_stereo");
     } else if (t == "channelmix" || t == "channel_mix" || t == "downmix") {
         node = std::make_shared<ChannelMixDsp>();
+    } else if (t == "limiter") {
+        node = std::make_shared<ReplayGainDsp>();
+        effectiveParams.try_emplace("preventClipping", "true");
+        effectiveParams.try_emplace("gainDb", "0.0");
     } else if (t == "replaygain" || t == "replay_gain" || t == "rg") {
         node = std::make_shared<ReplayGainDsp>();
     } else {
@@ -40,7 +58,7 @@ std::shared_ptr<DspNode> DspChain::createNode(const DspNodeConfig& cfg) {
     }
 
     node->setEnabled(cfg.enabled);
-    node->configure(cfg.params);
+    node->configure(effectiveParams);
     return node;
 }
 

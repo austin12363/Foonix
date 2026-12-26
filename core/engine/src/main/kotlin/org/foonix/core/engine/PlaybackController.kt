@@ -1,5 +1,8 @@
 package org.foonix.core.engine
 
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,6 +19,7 @@ import kotlinx.serialization.json.Json
 import org.foonix.core.database.TrackRepository
 import org.foonix.core.model.AudioAnalysisFrame
 import org.foonix.core.model.DspChainConfig
+import org.foonix.core.model.DspNodeConfig
 import org.foonix.core.model.EqualiserConfig
 import org.foonix.core.model.OutputBackend
 import org.foonix.core.model.OutputConfig
@@ -45,6 +49,7 @@ interface NativeEngineAdapter {
     fun setReplayGain(gainDb: Float, peak: Float, preventClipping: Boolean)
     fun getPositionMs(): Long
     fun getDurationMs(): Long
+    fun getPlaybackState(): PlaybackStatus = PlaybackStatus.PLAYING
     fun getAudioAnalysis(): AudioAnalysisFrame
     fun setDspChainJson(json: String): Boolean
     fun setEqualiserJson(json: String): Boolean
@@ -79,6 +84,7 @@ object DefaultNativeEngineAdapter : NativeEngineAdapter {
         FoonixNativeBridge.setReplayGain(gainDb, peak, preventClipping)
     override fun getPositionMs(): Long = FoonixNativeBridge.getPositionMs()
     override fun getDurationMs(): Long = FoonixNativeBridge.getDurationMs()
+    override fun getPlaybackState(): PlaybackStatus = FoonixNativeBridge.getPlaybackState()
     override fun getAudioAnalysis(): AudioAnalysisFrame = FoonixNativeBridge.getAudioAnalysis()
     override fun setDspChainJson(json: String): Boolean = FoonixNativeBridge.setDspChainJson(json)
     override fun setEqualiserJson(json: String): Boolean = FoonixNativeBridge.setEqualiserJson(json)
@@ -92,6 +98,8 @@ class PlaybackController(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val random: Random = Random.Default,
     private val startPolling: Boolean = true,
+    private val trackPathResolver: ((Track) -> Track)? = null,
+    private val onAudioFocusRequest: ((Boolean) -> Boolean)? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -107,7 +115,7 @@ class PlaybackController(
     private val _outputConfig = MutableStateFlow(OutputConfig())
     val outputConfig: StateFlow<OutputConfig> = _outputConfig.asStateFlow()
 
-    private val _dspChain = MutableStateFlow(DspChainConfig())
+    private val _dspChain = MutableStateFlow(defaultDspChainConfig())
     val dspChain: StateFlow<DspChainConfig> = _dspChain.asStateFlow()
 
     private val _equaliser = MutableStateFlow(EqualiserConfig())
@@ -129,8 +137,10 @@ class PlaybackController(
     private val history = ArrayDeque<Int>()
     private var cursorIndex: Int = -1
     private var analysisJob: Job? = null
+    private var audioTrackJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var statsRecordedForKey: String? = null
+    private var crossfadeMs: Int = 0
 
     init {
         engine.initEngine()
@@ -139,9 +149,26 @@ class PlaybackController(
 
     fun release() {
         analysisJob?.cancel()
+        stopAudioTrackPump()
         sleepTimerJob?.cancel()
+        onAudioFocusRequest?.invoke(false)
         engine.stop()
         engine.destroyEngine()
+    }
+
+    fun updateCurrentTrack(updated: Track) {
+        _playlist.update { list ->
+            list.map { if (it.uniqueKey == updated.uniqueKey) updated else it }
+        }
+        _state.update { st ->
+            if (st.currentTrack?.uniqueKey == updated.uniqueKey) st.copy(currentTrack = updated) else st
+        }
+    }
+
+    fun setCrossfadeMs(ms: Int) {
+        crossfadeMs = ms.coerceIn(0, 10_000)
+        val cfg = _outputConfig.value
+        engine.setFadingConfig(cfg.fadeOnPauseMs, cfg.fadeOnSeekMs, crossfadeMs)
     }
 
     fun loadPlaylist(playlistId: Long?, tracks: List<Track>, startIndex: Int = -1) {
@@ -194,15 +221,30 @@ class PlaybackController(
     }
 
     private fun openAndStart(track: Track, index: Int, autoPlay: Boolean): Boolean {
-        applyReplayGainFor(track)
-        val opened = engine.openTrack(track)
+        val resolvedTrack = runCatching { trackPathResolver?.invoke(track) ?: track }.getOrDefault(track)
+        applyReplayGainFor(resolvedTrack)
+        val opened = engine.openTrack(resolvedTrack)
         statsRecordedForKey = null
         val duration = engine.getDurationMs().takeIf { it > 0L } ?: track.durationMs
+        if (!opened) {
+            stopAnalysisLoop()
+            stopAudioTrackPump()
+            _state.update {
+                it.copy(
+                    status = PlaybackStatus.ERROR,
+                    currentTrack = track,
+                    playlistId = activePlaylistId,
+                    playlistIndex = index,
+                    positionMs = 0L,
+                    durationMs = duration,
+                    errorMessage = "Unable to open audio file: ${track.fileNameWithExt.ifBlank { track.title }}",
+                )
+            }
+            return false
+        }
         _state.update {
             it.copy(
-                status = if (autoPlay) {
-                    if (opened) PlaybackStatus.PLAYING else PlaybackStatus.PLAYING
-                } else PlaybackStatus.PAUSED,
+                status = if (autoPlay) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED,
                 currentTrack = track,
                 playlistId = activePlaylistId,
                 playlistIndex = index,
@@ -215,12 +257,18 @@ class PlaybackController(
             shufflePointer = shuffleOrder.indexOf(index).takeIf { it >= 0 } ?: 0
         }
         if (autoPlay) {
-            engine.play()
-            startAnalysisLoop()
-            recordPlayIfNeeded(track)
+            val focusOk = onAudioFocusRequest?.invoke(true) ?: true
+            if (focusOk) {
+                engine.play()
+                startAudioTrackPumpIfNeeded()
+                startAnalysisLoop()
+                recordPlayIfNeeded(track)
+            } else {
+                _state.update { it.copy(status = PlaybackStatus.PAUSED) }
+            }
         }
         preloadNext()
-        return opened
+        return true
     }
 
     fun play() {
@@ -234,13 +282,17 @@ class PlaybackController(
             }
             return
         }
+        val focusOk = onAudioFocusRequest?.invoke(true) ?: true
+        if (!focusOk) return
         engine.play()
         _state.update { it.copy(status = PlaybackStatus.PLAYING, errorMessage = null) }
+        startAudioTrackPumpIfNeeded()
         startAnalysisLoop()
     }
 
     fun pause() {
         engine.pause()
+        stopAudioTrackPump()
         _state.update {
             if (it.status == PlaybackStatus.PLAYING) it.copy(status = PlaybackStatus.PAUSED) else it
         }
@@ -253,7 +305,9 @@ class PlaybackController(
 
     fun stop() {
         engine.stop()
+        stopAudioTrackPump()
         stopAnalysisLoop()
+        onAudioFocusRequest?.invoke(false)
         _state.update {
             it.copy(
                 status = PlaybackStatus.STOPPED,
@@ -300,10 +354,16 @@ class PlaybackController(
     }
 
     fun setOutputConfig(config: OutputConfig) {
+        val backendChanged = _outputConfig.value.backend != config.backend
         _outputConfig.value = config
         _state.update { it.copy(activeOutputBackend = config.backend) }
         engine.setOutputConfig(config)
+        engine.setFadingConfig(config.fadeOnPauseMs, config.fadeOnSeekMs, crossfadeMs)
         _state.value.currentTrack?.let(::applyReplayGainFor)
+        if (backendChanged && _state.value.status == PlaybackStatus.PLAYING) {
+            if (config.backend == OutputBackend.AUDIO_TRACK) startAudioTrackPumpIfNeeded()
+            else stopAudioTrackPump()
+        }
     }
 
     fun setOutputBackend(backend: OutputBackend) {
@@ -550,10 +610,11 @@ class PlaybackController(
 
     private fun preloadNext() {
         if (!_outputConfig.value.gaplessEnabled || _state.value.stopAfterCurrent) return
-        val nextTrack = _queue.value.firstOrNull()?.track
+        val rawNext = _queue.value.firstOrNull()?.track
             ?: peekNextTrack()
             ?: return
-        engine.preloadNextTrack(nextTrack)
+        val resolvedNext = runCatching { trackPathResolver?.invoke(rawNext) ?: rawNext }.getOrDefault(rawNext)
+        engine.preloadNextTrack(resolvedNext)
     }
 
     private fun peekNextTrack(): Track? {
@@ -592,22 +653,99 @@ class PlaybackController(
         }
     }
 
+    private fun startAudioTrackPumpIfNeeded() {
+        if (_outputConfig.value.backend != OutputBackend.AUDIO_TRACK || !startPolling) {
+            stopAudioTrackPump()
+            return
+        }
+        if (audioTrackJob?.isActive == true) return
+        audioTrackJob = scope.launch(Dispatchers.IO) {
+            val sr = _outputConfig.value.sampleRateHz.takeIf { it > 0 }
+                ?: _state.value.currentTrack?.sampleRate?.takeIf { it > 0 }
+                ?: 48_000
+            val channels = 2
+            val minBuf = AudioTrack.getMinBufferSize(
+                sr,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_FLOAT,
+            ).coerceAtLeast(4096 * 4 * channels)
+            val track = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build(),
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .build(),
+                    )
+                    .setBufferSizeInBytes(minBuf)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            }.getOrNull() ?: return@launch
+
+            val framesPerPull = 1024
+            val pcm = FloatArray(framesPerPull * channels)
+            try {
+                track.play()
+                while (isActive &&
+                    _state.value.status == PlaybackStatus.PLAYING &&
+                    _outputConfig.value.backend == OutputBackend.AUDIO_TRACK
+                ) {
+                    val got = engine.pullAudioTrackPcm(pcm, framesPerPull)
+                    if (got > 0) {
+                        track.write(pcm, 0, got * channels, AudioTrack.WRITE_BLOCKING)
+                    } else {
+                        delay(5L)
+                    }
+                }
+            } finally {
+                runCatching { track.pause() }
+                runCatching { track.flush() }
+                runCatching { track.release() }
+            }
+        }
+    }
+
+    private fun stopAudioTrackPump() {
+        audioTrackJob?.cancel()
+        audioTrackJob = null
+    }
+
+    internal fun pollAnalysisOnceForTest(sawPlayingAlready: Boolean): Boolean {
+        val nativeState = engine.getPlaybackState()
+        val sawPlaying = sawPlayingAlready || nativeState == PlaybackStatus.PLAYING
+        if (sawPlaying && nativeState == PlaybackStatus.STOPPED) {
+            onTrackCompleted()
+            return false
+        }
+        val pos = engine.getPositionMs()
+        val dur = engine.getDurationMs()
+        if (pos > 0L || dur > 0L) {
+            _state.update {
+                it.copy(
+                    positionMs = pos,
+                    durationMs = if (dur > 0L) dur else it.durationMs,
+                )
+            }
+        }
+        _analysisFrame.value = engine.getAudioAnalysis()
+        return sawPlaying
+    }
+
     private fun startAnalysisLoop() {
         if (!startPolling) return
         if (analysisJob?.isActive == true) return
         analysisJob = scope.launch {
+            var sawNativePlaying = false
             while (isActive && _state.value.status == PlaybackStatus.PLAYING) {
-                val pos = engine.getPositionMs()
-                val dur = engine.getDurationMs()
-                if (pos > 0L || dur > 0L) {
-                    _state.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = if (dur > 0L) dur else it.durationMs,
-                        )
-                    }
-                }
-                _analysisFrame.value = engine.getAudioAnalysis()
+                sawNativePlaying = pollAnalysisOnceForTest(sawNativePlaying)
+                if (_state.value.status != PlaybackStatus.PLAYING) break
                 delay(ANALYSIS_FRAME_INTERVAL_MS)
             }
         }
@@ -622,5 +760,19 @@ class PlaybackController(
         private const val ANALYSIS_FRAME_INTERVAL_MS = 16L // ~60fps
         private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
         private const val MAX_HISTORY = 256
+
+        fun defaultDspChainConfig(): DspChainConfig = DspChainConfig(
+            id = "default",
+            name = "Default",
+            enabled = true,
+            nodes = listOf(
+                DspNodeConfig("eq", "equaliser", "Equaliser", enabled = false),
+                DspNodeConfig("soxr", "sox_resampler", "SoX Resampler", enabled = false),
+                DspNodeConfig("soundtouch", "soundtouch", "SoundTouch (Tempo / Pitch)", enabled = false),
+                DspNodeConfig("skipsilence", "skipsilence", "Skip Silence", enabled = false),
+                DspNodeConfig("downmix_mono", "downmix_mono", "Downmix to Mono", enabled = false),
+                DspNodeConfig("limiter", "limiter", "Peak Limiter", enabled = true),
+            ),
+        )
     }
 }

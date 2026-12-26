@@ -1,11 +1,18 @@
 package org.foonix.player
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes as PlatformAudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -40,15 +47,66 @@ class FoonixPlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var player: FoonixSimpleBasePlayer? = null
+    private var audioManager: AudioManager? = null
+    private var focusRequest: AudioFocusRequest? = null
+    private var resumeAfterTransientFocusLoss = false
+    private var cachedLibraryTracks: List<Track> = emptyList()
+    private val artworkUriCache = java.util.concurrent.ConcurrentHashMap<String, Uri>()
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                container.playbackController.pause()
+            }
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        val controller = container.playbackController
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeAfterTransientFocusLoss = false
+                controller.pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                resumeAfterTransientFocusLoss = (controller.state.value.status == PlaybackStatus.PLAYING)
+                controller.pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                controller.setVolume(controller.state.value.volume * 0.35f)
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (resumeAfterTransientFocusLoss) {
+                    resumeAfterTransientFocusLoss = false
+                    controller.play()
+                }
+            }
+        }
+    }
 
     private val container: FoonixAppContainer
         get() = (application as FoonixApplication).container
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(AudioManager::class.java)
         val controller = container.playbackController
-        val basePlayer = FoonixSimpleBasePlayer(controller)
+        val basePlayer = FoonixSimpleBasePlayer(controller) { track -> artworkUriCache[track.uniqueKey] }
         player = basePlayer
+
+        container.audioFocusHandler = { wantFocus ->
+            if (wantFocus) requestPlatformAudioFocus() else {
+                abandonPlatformAudioFocus()
+                true
+            }
+        }
+
+        ContextCompat.registerReceiver(
+            this,
+            noisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -64,13 +122,49 @@ class FoonixPlaybackService : MediaLibraryService() {
             .setSessionActivity(sessionActivity)
             .build()
 
-        // Push state updates from PlaybackController into SimpleBasePlayer
+        // Push state updates & keep library snapshot + artwork cache fresh for Android Auto / lockscreen
         serviceScope.launch {
-            controller.state.collect { basePlayer.notifyStateChanged() }
+            controller.state.collect { st ->
+                val tr = st.currentTrack
+                if (tr != null && !artworkUriCache.containsKey(tr.uniqueKey)) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        container.coverArtRepository.getCoverArtFile(tr)?.let { file ->
+                            artworkUriCache[tr.uniqueKey] = Uri.fromFile(file)
+                            basePlayer.notifyStateChanged()
+                        }
+                    }
+                }
+                basePlayer.notifyStateChanged()
+            }
         }
         serviceScope.launch {
             controller.playlist.collect { basePlayer.notifyStateChanged() }
         }
+        serviceScope.launch(Dispatchers.IO) {
+            container.trackRepository.observeAllTracks().collect { list ->
+                cachedLibraryTracks = list
+            }
+        }
+    }
+
+    private fun requestPlatformAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                PlatformAudioAttributes.Builder()
+                    .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                    .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener(audioFocusListener)
+            .build()
+        focusRequest = req
+        return am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun abandonPlatformAudioFocus() {
+        val am = audioManager ?: return
+        focusRequest?.let { am.abandonAudioFocusRequest(it) }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
@@ -84,6 +178,9 @@ class FoonixPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(noisyReceiver) }
+        abandonPlatformAudioFocus()
+        container.audioFocusHandler = null
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         player?.release()
@@ -124,7 +221,13 @@ class FoonixPlaybackService : MediaLibraryService() {
                     folderItem(NODE_TRACKS, getString(R.string.nav_library)),
                     folderItem(NODE_QUEUE, getString(R.string.nav_queue)),
                 )
-                NODE_QUEUE -> container.playbackController.playlist.value.map(::trackToMediaItem)
+                NODE_TRACKS -> {
+                    val from = (page * pageSize).coerceAtLeast(0)
+                    val to = (from + pageSize).coerceAtMost(cachedLibraryTracks.size)
+                    if (from < to) cachedLibraryTracks.subList(from, to).map { trackToMediaItem(it, artworkUriCache[it.uniqueKey]) }
+                    else emptyList()
+                }
+                NODE_QUEUE -> container.playbackController.playlist.value.map { trackToMediaItem(it, artworkUriCache[it.uniqueKey]) }
                 else -> emptyList()
             }
             return Futures.immediateFuture(
@@ -138,8 +241,9 @@ class FoonixPlaybackService : MediaLibraryService() {
             mediaId: String,
         ): ListenableFuture<LibraryResult<MediaItem>> {
             val match = container.playbackController.playlist.value.firstOrNull { it.uniqueKey == mediaId }
+                ?: cachedLibraryTracks.firstOrNull { it.uniqueKey == mediaId }
                 ?: return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
-            return Futures.immediateFuture(LibraryResult.ofItem(trackToMediaItem(match), null))
+            return Futures.immediateFuture(LibraryResult.ofItem(trackToMediaItem(match, artworkUriCache[match.uniqueKey]), null))
         }
 
         override fun onAddMediaItems(
@@ -165,6 +269,7 @@ class FoonixPlaybackService : MediaLibraryService() {
 
     private class FoonixSimpleBasePlayer(
         private val controller: PlaybackController,
+        private val artworkProvider: (Track) -> Uri? = { null },
     ) : SimpleBasePlayer(Looper.getMainLooper()) {
 
         private val mainHandler = Handler(Looper.getMainLooper())
@@ -317,7 +422,7 @@ class FoonixPlaybackService : MediaLibraryService() {
         private fun trackToMediaItemData(track: Track): MediaItemData {
             val durUs = if (track.durationMs > 0L) track.durationMs * 1000L else C.TIME_UNSET
             return MediaItemData.Builder(track.uniqueKey)
-                .setMediaItem(trackToMediaItem(track))
+                .setMediaItem(trackToMediaItem(track, artworkProvider(track)))
                 .setDurationUs(durUs)
                 .setIsSeekable(true)
                 .build()
@@ -329,7 +434,7 @@ class FoonixPlaybackService : MediaLibraryService() {
         const val NODE_TRACKS = "foonix_tracks"
         const val NODE_QUEUE = "foonix_queue"
 
-        fun trackToMediaItem(track: Track): MediaItem {
+        fun trackToMediaItem(track: Track, artworkUri: Uri? = null): MediaItem {
             val meta = MediaMetadata.Builder()
                 .setTitle(track.title.ifBlank { track.fileName })
                 .setArtist(track.artistDisplay)
@@ -338,6 +443,7 @@ class FoonixPlaybackService : MediaLibraryService() {
                 .setTrackNumber(track.trackNumber.toIntOrNull())
                 .setDiscNumber(track.discNumber.toIntOrNull())
                 .setReleaseYear(track.year.takeIf { it > 0 })
+                .setArtworkUri(artworkUri)
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .build()

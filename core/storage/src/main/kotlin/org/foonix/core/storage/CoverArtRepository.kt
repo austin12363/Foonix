@@ -65,6 +65,53 @@ class CoverArtRepository(
         return null
     }
 
+    suspend fun getCoverArtFile(track: Track, allowRemoteLookup: Boolean = false): File? {
+        val key = coverCacheKey(track)
+        diskCacheFile(key)?.takeIf { it.exists() && it.length() > 0L }?.let { return it }
+
+        val embedded = runCatching { embeddedExtractor.extract(track.path) }.getOrNull()
+        if (embedded != null && embedded.isNotEmpty()) {
+            cache(key, embedded)
+            diskCacheFile(key)?.takeIf { it.exists() }?.let { return it }
+        }
+
+        val folderFile = findFolderCover(track.directoryPath)
+        if (folderFile != null && folderFile.exists()) return folderFile
+
+        if (allowRemoteLookup && track.effectiveAlbumArtist.isNotBlank() && track.album.isNotBlank()) {
+            val remote = fetchFromCoverArtArchive(track.effectiveAlbumArtist, track.album)
+            if (remote != null && remote.isNotEmpty()) {
+                cache(key, remote)
+                diskCacheFile(key)?.takeIf { it.exists() }?.let { return it }
+            }
+        }
+        return null
+    }
+
+    fun findTypedFolderCovers(directoryPath: String): Map<String, File> {
+        if (directoryPath.isBlank()) return emptyMap()
+        val dir = File(directoryPath)
+        if (!dir.exists() || !dir.isDirectory) return emptyMap()
+        val images = dir.listFiles()?.filter {
+            it.isFile && it.extension.lowercase(Locale.ROOT) in IMAGE_EXTENSIONS
+        }.orEmpty()
+        if (images.isEmpty()) return emptyMap()
+
+        val result = mutableMapOf<String, File>()
+        fun match(vararg names: String): File? {
+            for (n in names) {
+                images.firstOrNull { it.nameWithoutExtension.equals(n, ignoreCase = true) }?.let { return it }
+                images.firstOrNull { it.nameWithoutExtension.contains(n, ignoreCase = true) }?.let { return it }
+            }
+            return null
+        }
+        match("cover", "folder", "front", "album")?.let { result["front"] = it }
+        match("back", "rear")?.let { result["back"] = it }
+        match("disc", "disk", "cd", "vinyl")?.let { result["disc"] = it }
+        match("artist", "band", "portrait")?.let { result["artist"] = it }
+        return result
+    }
+
     fun findFolderCover(directoryPath: String): File? {
         if (directoryPath.isBlank()) return null
         val dir = File(directoryPath)

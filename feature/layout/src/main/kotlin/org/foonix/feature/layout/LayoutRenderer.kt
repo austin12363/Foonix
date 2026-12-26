@@ -1,5 +1,10 @@
 package org.foonix.feature.layout
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -87,6 +92,7 @@ object FoonixWidgetCatalog {
         WidgetCatalogEntry("Spectrogram", "Spectrogram", "Visualiser", Icons.Default.Equalizer),
         WidgetCatalogEntry("Oscilloscope", "Oscilloscope", "Visualiser", Icons.Default.GraphicEq),
         WidgetCatalogEntry("VUMeter", "VU Meter", "Visualiser", Icons.Default.Equalizer),
+        WidgetCatalogEntry("ProjectM", "ProjectM", "Visualiser", Icons.Default.GraphicEq),
     )
 
     fun iconFor(type: String): ImageVector =
@@ -158,7 +164,15 @@ private fun CompactLayoutView(
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (navTabs.isNotEmpty()) {
-                widgetRegistry(navTabs[safeIndex], Modifier.fillMaxSize())
+                AnimatedContent(
+                    targetState = safeIndex,
+                    transitionSpec = {
+                        (fadeIn() + slideInVertically { it / 28 }) togetherWith fadeOut()
+                    },
+                    label = "compactLayoutTab",
+                ) { idx ->
+                    widgetRegistry(navTabs[idx.coerceIn(0, navTabs.lastIndex)], Modifier.fillMaxSize())
+                }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(

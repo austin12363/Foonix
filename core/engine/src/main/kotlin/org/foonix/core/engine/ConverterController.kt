@@ -34,6 +34,8 @@ data class PlannedConversionItem(
     val durationMs: Long,
     val outputPath: String,
     val skipped: Boolean = false,
+    val rgGainDb: Float? = null,
+    val rgPeak: Float? = null,
 )
 
 @Serializable
@@ -56,6 +58,7 @@ data class NativeConversionPayload(
     val applyReplayGain: Boolean,
     val applyDspChain: Boolean,
     val dspChainId: String?,
+    val dspChainJson: String = "",
     val ditherEnabled: Boolean,
     val parallelWorkers: Int,
     val previewDurationMs: Long,
@@ -79,6 +82,8 @@ class ConverterController(
     private val engine: ConversionEngineAdapter = DefaultConversionEngineAdapter,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val fileExists: (String) -> Boolean = { File(it).exists() },
+    private val dspChainResolver: ((String?) -> String)? = null,
+    private val sourcePathResolver: ((Track) -> String)? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -155,14 +160,19 @@ class ConverterController(
             val (finalPath, skipped) = applyConflictPolicy(rawPath, request.conflictPolicy, occupied)
             occupied.add(finalPath)
             return request.tracks.map { track ->
+                val resolvedSrc = runCatching { sourcePathResolver?.invoke(track) ?: track.path }.getOrDefault(track.path)
+                val rgGain = if (request.applyReplayGain) (track.replayGainAlbumGain ?: track.replayGainTrackGain) else null
+                val rgPeak = if (request.applyReplayGain) (track.replayGainAlbumPeak ?: track.replayGainTrackPeak) else null
                 PlannedConversionItem(
                     trackKey = track.uniqueKey,
-                    sourcePath = track.path,
+                    sourcePath = resolvedSrc,
                     subsong = track.subsong,
                     offsetMs = track.offsetMs,
                     durationMs = track.durationMs,
                     outputPath = finalPath,
                     skipped = skipped,
+                    rgGainDb = rgGain,
+                    rgPeak = rgPeak,
                 )
             }
         }
@@ -171,14 +181,19 @@ class ConverterController(
             val rawPath = resolveOutputPath(request, track, index + 1, request.tracks.size)
             val (finalPath, skipped) = applyConflictPolicy(rawPath, request.conflictPolicy, occupied)
             if (!skipped) occupied.add(finalPath)
+            val resolvedSrc = runCatching { sourcePathResolver?.invoke(track) ?: track.path }.getOrDefault(track.path)
+            val rgGain = if (request.applyReplayGain) (track.replayGainAlbumGain ?: track.replayGainTrackGain) else null
+            val rgPeak = if (request.applyReplayGain) (track.replayGainAlbumPeak ?: track.replayGainTrackPeak) else null
             PlannedConversionItem(
                 trackKey = track.uniqueKey,
-                sourcePath = track.path,
+                sourcePath = resolvedSrc,
                 subsong = track.subsong,
                 offsetMs = track.offsetMs,
                 durationMs = track.durationMs,
                 outputPath = finalPath,
                 skipped = skipped,
+                rgGainDb = rgGain,
+                rgPeak = rgPeak,
             )
         }
     }
@@ -225,6 +240,14 @@ class ConverterController(
             return doneJob
         }
 
+        // Ensure destination directories exist before invoking native FFmpeg muxer
+        activeItems.map { File(it.outputPath).parentFile }.distinct().forEach { dir ->
+            runCatching { dir?.mkdirs() }
+        }
+        val resolvedDspJson = if (request.applyDspChain) {
+            runCatching { dspChainResolver?.invoke(request.dspChainId).orEmpty() }.getOrDefault("")
+        } else ""
+
         val payload = NativeConversionPayload(
             jobId = request.id,
             codec = request.encoderProfile.codec,
@@ -244,6 +267,7 @@ class ConverterController(
             applyReplayGain = request.applyReplayGain,
             applyDspChain = request.applyDspChain,
             dspChainId = request.dspChainId,
+            dspChainJson = resolvedDspJson,
             ditherEnabled = request.ditherEnabled,
             parallelWorkers = request.parallelWorkers.coerceIn(1, 8),
             previewDurationMs = request.previewDurationMs,

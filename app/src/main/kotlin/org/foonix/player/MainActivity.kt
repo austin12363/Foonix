@@ -17,9 +17,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +33,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Build
@@ -40,12 +48,8 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -112,6 +116,7 @@ import org.foonix.feature.library.defaultListDirectoryEntries
 import org.foonix.feature.converter.ConversionQueueScreen
 import org.foonix.feature.converter.ConverterDefaults
 import org.foonix.feature.converter.ConverterSetupScreen
+import org.foonix.feature.layout.AlbumArtColorExtractor
 import org.foonix.feature.layout.FoonixPresets
 import org.foonix.feature.layout.FoonixTheme
 import org.foonix.feature.layout.FylCodec
@@ -172,19 +177,19 @@ private enum class AppRoute(val title: String, val icon: ImageVector) {
     FOLDERS("Folders", Icons.Default.Folder),
     GALLERY("Album Gallery", Icons.Default.Album),
     SEARCH("Search", Icons.Default.Search),
-    PLAYLISTS("Playlists", Icons.Default.PlaylistPlay),
-    QUEUE("Queue", Icons.Default.QueueMusic),
+    PLAYLISTS("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay),
+    QUEUE("Queue", Icons.AutoMirrored.Filled.QueueMusic),
     VISUALISER("Visualiser", Icons.Default.GraphicEq),
     CONVERTER("Converter", Icons.Default.Transform),
     CONVERSION_QUEUE("Conversion Queue", Icons.Default.Transform),
     TAG_EDITOR("Tag Editor", Icons.Default.Edit),
-    QUICK_TAGGER("QuickTagger", Icons.Default.Label),
+    QUICK_TAGGER("QuickTagger", Icons.AutoMirrored.Filled.Label),
     FILE_OPS("FileOps", Icons.Default.Folder),
     REPLAY_GAIN("ReplayGain", Icons.Default.Equalizer),
     RADIO("RadioBrowser", Icons.Default.Radio),
     SCROBBLER("Scrobbler", Icons.Default.Public),
     NOW_PLAYING_EXPORT("NowPlaying Export", Icons.Default.Share),
-    RUN_SERVICES("RunServices", Icons.Default.OpenInNew),
+    RUN_SERVICES("RunServices", Icons.AutoMirrored.Filled.OpenInNew),
     DISCORD("Discord Presence", Icons.Default.Build),
     TRACK_VERIFIER("TrackVerifier", Icons.Default.CheckCircle),
     LAYOUT_EDITOR("Layout Editor", Icons.Default.Dashboard),
@@ -210,6 +215,70 @@ class MainActivity : AppCompatActivity() {
     private val activeLayoutState = mutableStateOf(FoonixPresets.Simple)
     private val currentRouteState = mutableStateOf(AppRoute.HOME)
     private val statusMessageState = mutableStateOf<String?>(null)
+    private val converterOutputDirState = mutableStateOf("/storage/emulated/0/Music/Converted")
+    private var pendingArtworkEmbedTracks: List<Track> = emptyList()
+
+    private val converterOutputDirLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            container.storageAccessManager.persistTreePermission(uri)
+            val resolved = resolveTreePathHint(uri)
+            if (!resolved.startsWith("content://")) {
+                converterOutputDirState.value = resolved
+                statusMessageState.value = "Converter output: $resolved"
+            } else {
+                statusMessageState.value = "Selected SAF folder; using internal Music/Converted fallback for native encoder"
+            }
+        }
+    }
+
+    private val artworkImagePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        val targets = pendingArtworkEmbedTracks
+        pendingArtworkEmbedTracks = emptyList()
+        if (uri != null && targets.isNotEmpty()) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                val mime = contentResolver.getType(uri) ?: "image/jpeg"
+                if (bytes != null && bytes.isNotEmpty()) {
+                    var ok = 0
+                    targets.forEach { t ->
+                        if (container.tagLibReader.writeEmbeddedArt(t.path, bytes, mime)) ok++
+                    }
+                    withContext(Dispatchers.Main) {
+                        statusMessageState.value = "Embedded artwork into $ok/${targets.size} tracks"
+                    }
+                }
+            }
+        }
+    }
+
+    private val playlistImportLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val text = readUriText(uri) ?: return@launch
+                val name = DocumentFile.fromSingleUri(this@MainActivity, uri)?.name ?: "Imported.m3u8"
+                val fmt = PlaylistCodec.detectFormat(name)
+                val imported = PlaylistCodec.read(text, fmt)
+                if (imported.isNotEmpty()) {
+                    val plId = container.playlistRepository.createPlaylist(name.substringBeforeLast('.'))
+                    val ids = container.trackRepository.upsertTracks(imported)
+                    container.playlistRepository.replaceItems(plId, ids)
+                    withContext(Dispatchers.Main) {
+                        statusMessageState.value = "Imported ${imported.size} tracks into '${name.substringBeforeLast('.')}'"
+                    }
+                } else {
+                    withContext(Dispatchers.Main) {
+                        statusMessageState.value = "No tracks found in playlist file"
+                    }
+                }
+            }
+        }
+    }
 
     private val requestMediaAudioPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -302,6 +371,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
                 onPickFolder = { openDocumentTreeLauncher.launch(null) },
+                converterOutputDir = converterOutputDirState.value,
+                onPickConverterOutputDir = { converterOutputDirLauncher.launch(null) },
+                onPickEmbedArtwork = { targets ->
+                    pendingArtworkEmbedTracks = targets
+                    artworkImagePickerLauncher.launch("image/*")
+                },
+                onImportPlaylist = {
+                    playlistImportLauncher.launch(arrayOf("*/*"))
+                },
                 onStartScan = {
                     val hasAll = container.storageAccessManager.hasAllFilesAccess()
                     val hasMedia = container.storageAccessManager.hasMediaAudioPermission()
@@ -493,6 +571,10 @@ private fun FoonixAppRoot(
     onRequestMediaPermission: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onPickFolder: () -> Unit,
+    converterOutputDir: String,
+    onPickConverterOutputDir: () -> Unit,
+    onPickEmbedArtwork: (List<Track>) -> Unit,
+    onImportPlaylist: () -> Unit,
     onStartScan: () -> Unit,
     onStartConversion: (ConversionRequest) -> Unit,
     onUpdateLocale: (String) -> Unit,
@@ -508,7 +590,9 @@ private fun FoonixAppRoot(
     val allTracks by container.trackRepository.observeAllTracks().collectAsState(initial = emptyList())
     val libraryDirs by container.trackRepository.observeLibraryDirs().collectAsState(initial = emptyList())
     val playlists by container.playlistRepository.observePlaylists().collectAsState(initial = emptyList())
+    val autoPlaylists by container.playlistRepository.observeAutoPlaylists().collectAsState(initial = emptyList())
     val encoderProfiles by container.encoderProfileRepository.observeProfiles().collectAsState(initial = emptyList())
+    val savedDspChains by container.savedDspChains.collectAsState()
     val playbackState by container.playbackController.state.collectAsState()
     val queue by container.playbackController.queue.collectAsState()
     val outputConfig by container.playbackController.outputConfig.collectAsState()
@@ -536,6 +620,8 @@ private fun FoonixAppRoot(
     var toolTargetTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var currentLyrics by remember { mutableStateOf<LyricsDocument?>(null) }
     var currentWaveBar by remember { mutableStateOf<WaveBarData?>(null) }
+    var currentArtworkSet by remember { mutableStateOf(ArtworkSet()) }
+    var extractedAccentHex by remember { mutableStateOf<String?>(null) }
     var radioResults by remember { mutableStateOf<List<RadioStation>>(emptyList()) }
     var replayGainResults by remember { mutableStateOf<List<ReplayGainResult>>(emptyList()) }
     var isScanningRg by remember { mutableStateOf(false) }
@@ -592,28 +678,67 @@ private fun FoonixAppRoot(
         remember(id) { container.playlistRepository.observeTracks(id) }
     } ?: remember { kotlinx.coroutines.flow.flowOf(allTracks) }).collectAsState(initial = allTracks)
 
-    val displayedTracks = if (activePlaylistId != null && activePlaylistTracks.isNotEmpty()) {
-        activePlaylistTracks
-    } else allTracks
+    val activePlaylistObj = playlists.firstOrNull { it.id == activePlaylistId }
+    val activeAutoPlaylist = remember(activePlaylistId, autoPlaylists) {
+        activePlaylistId?.let { id -> autoPlaylists.firstOrNull { it.playlistId == id } }
+    }
+    val autoEvaluatedTracks = remember(activeAutoPlaylist, allTracks) {
+        activeAutoPlaylist?.let { ap ->
+            runCatching { container.queryEvaluator.evaluate(ap.query, allTracks) }.getOrNull()
+        }
+    }
+    val displayedTracks = when {
+        activeAutoPlaylist != null && autoEvaluatedTracks != null -> autoEvaluatedTracks
+        activePlaylistId != null && activePlaylistObj?.isAuto != true -> activePlaylistTracks
+        else -> allTracks
+    }
 
-    // Load WaveBar + Lyrics when current track changes
+    // Load WaveBar + Lyrics + real ArtworkSet (+ dynamic accent tint) when current track changes
     val currentTrack = playbackState.currentTrack
-    LaunchedEffect(currentTrack?.uniqueKey) {
+    LaunchedEffect(currentTrack?.uniqueKey, themeConfig.showCoverArtBlur) {
         val track = currentTrack
         if (track == null) {
             currentLyrics = null
             currentWaveBar = null
+            currentArtworkSet = ArtworkSet()
+            extractedAccentHex = null
         } else {
+            val art = container.loadArtworkSet(track)
+            currentArtworkSet = art
+            if (themeConfig.showCoverArtBlur && !art.frontUri.isNullOrBlank()) {
+                extractedAccentHex = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val file = File(Uri.parse(art.frontUri).path.orEmpty())
+                        val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+                        if (bmp != null) {
+                            val c = AlbumArtColorExtractor.extractAccentFromBitmap(bmp)
+                            bmp.recycle()
+                            c?.let {
+                                val argb = ((it.alpha * 255f).toInt() shl 24) or
+                                    ((it.red * 255f).toInt() shl 16) or
+                                    ((it.green * 255f).toInt() shl 8) or
+                                    (it.blue * 255f).toInt()
+                                String.format("#%06X", 0xFFFFFF and argb)
+                            }
+                        } else null
+                    }.getOrNull()
+                }
+            } else {
+                extractedAccentHex = null
+            }
             currentWaveBar = container.waveBarController.getOrGenerate(track)
             currentLyrics = container.lyricsProviderService.findLyrics(track, allowNetwork = false)
         }
     }
 
-    // Derived albums & artists for AlbumGalleryScreen
+    // Derived albums & artists for AlbumGalleryScreen (with folder cover art URIs)
     val albums = remember(allTracks) {
         allTracks.groupBy { "${it.effectiveAlbumArtist}|${it.album}" }
             .map { (key, list) ->
                 val first = list.first()
+                val coverFile = if (first.directoryPath.isNotBlank()) {
+                    container.coverArtRepository.findFolderCover(first.directoryPath)
+                } else null
                 Album(
                     id = key,
                     title = first.album.ifBlank { "Unknown Album" },
@@ -622,6 +747,7 @@ private fun FoonixAppRoot(
                     date = first.date,
                     trackCount = list.size,
                     totalDurationMs = list.sumOf { it.durationMs },
+                    coverUri = coverFile?.let { Uri.fromFile(it).toString() },
                     genres = list.flatMap { it.genres }.distinct(),
                 )
             }
@@ -737,7 +863,13 @@ private fun FoonixAppRoot(
         }
     }
 
-    FoonixTheme(config = themeConfig) {
+    val effectiveThemeConfig = remember(themeConfig, extractedAccentHex) {
+        if (themeConfig.showCoverArtBlur && !extractedAccentHex.isNullOrBlank()) {
+            themeConfig.copy(accentColorHex = extractedAccentHex!!)
+        } else themeConfig
+    }
+
+    FoonixTheme(config = effectiveThemeConfig) {
         if (onboardingCompleted == null) {
             Surface(modifier = Modifier.fillMaxSize()) {}
             return@FoonixTheme
@@ -778,6 +910,20 @@ private fun FoonixAppRoot(
                     onCreatePlaylist = { name ->
                         scope.launch { activePlaylistId = container.playlistRepository.createPlaylist(name) }
                     },
+                    onRenamePlaylist = { id, newName ->
+                        scope.launch {
+                            container.database.playlistDao().getById(id)?.let { existing ->
+                                container.database.playlistDao().update(existing.copy(name = newName, updatedAtMs = System.currentTimeMillis()))
+                            }
+                        }
+                    },
+                    onToggleLockPlaylist = { id ->
+                        scope.launch {
+                            container.database.playlistDao().getById(id)?.let { existing ->
+                                container.database.playlistDao().update(existing.copy(isLocked = !existing.isLocked))
+                            }
+                        }
+                    },
                     onDeletePlaylist = { id ->
                         scope.launch {
                             container.playlistRepository.deletePlaylist(id)
@@ -794,6 +940,8 @@ private fun FoonixAppRoot(
                     onScanReplayGain = { list -> toolTargetTracks = list; onRouteChange(AppRoute.REPLAY_GAIN) },
                     onVerifyTracks = { list -> toolTargetTracks = list; onRouteChange(AppRoute.TRACK_VERIFIER) },
                     onShowTrackInfo = { list -> selectionInfoTracks = list },
+                    onScanLibrary = onStartScan,
+                    onAddFolder = onPickFolder,
                     modifier = mod,
                 )
                 "PlaylistOrganiser" -> PlaylistScreen(
@@ -872,7 +1020,7 @@ private fun FoonixAppRoot(
                     },
                     modifier = mod,
                 )
-                "ArtworkPanel" -> ArtworkPanel(artwork = ArtworkSet(), modifier = mod)
+                "ArtworkPanel" -> ArtworkPanel(artwork = currentArtworkSet, modifier = mod)
                 "LyricsView" -> LyricsView(
                     lyrics = currentLyrics,
                     positionMs = playbackState.positionMs,
@@ -908,10 +1056,13 @@ private fun FoonixAppRoot(
                 "Spectrogram" -> SpectrogramVisualiser(frame = analysisFrame, modifier = mod)
                 "Oscilloscope" -> OscilloscopeVisualiser(frame = analysisFrame, modifier = mod)
                 "VUMeter" -> VuMeterVisualiser(frame = analysisFrame, modifier = mod)
+                "ProjectM" -> org.foonix.feature.visualiser.ProjectMVisualiser(frame = analysisFrame, modifier = mod)
                 "PlayerControls" -> MiniPlayerBar(
                     playbackState = playbackState,
+                    coverArtUri = currentArtworkSet.frontUri,
                     onPlayPause = { container.playbackController.togglePlayPause() },
                     onNext = { container.playbackController.next() },
+                    onPrevious = { container.playbackController.previous() },
                     onClick = { showNowPlaying = true },
                     modifier = mod,
                 )
@@ -1002,8 +1153,10 @@ private fun FoonixAppRoot(
                         if (currentRoute != AppRoute.HOME && !isVisualiserFullscreen) {
                             MiniPlayerBar(
                                 playbackState = playbackState,
+                                coverArtUri = currentArtworkSet.frontUri,
                                 onPlayPause = { container.playbackController.togglePlayPause() },
                                 onNext = { container.playbackController.next() },
+                                onPrevious = { container.playbackController.previous() },
                                 onClick = { showNowPlaying = true },
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -1045,15 +1198,22 @@ private fun FoonixAppRoot(
                                 .weight(1f)
                                 .fillMaxWidth(),
                         ) {
-                        when (currentRoute) {
+                        AnimatedContent(
+                            targetState = currentRoute,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "routeTransition",
+                        ) { route ->
+                        when (route) {
                             AppRoute.HOME -> LayoutRenderer(
                                 layout = activeLayout,
                                 widgetRegistry = widgetRegistry,
                                 bottomControlsSlot = {
                                     MiniPlayerBar(
                                         playbackState = playbackState,
+                                        coverArtUri = currentArtworkSet.frontUri,
                                         onPlayPause = { container.playbackController.togglePlayPause() },
                                         onNext = { container.playbackController.next() },
+                                        onPrevious = { container.playbackController.previous() },
                                         onClick = { showNowPlaying = true },
                                     )
                                 },
@@ -1123,8 +1283,9 @@ private fun FoonixAppRoot(
                             AppRoute.CONVERTER -> ConverterSetupScreen(
                                 sourceTracks = toolTargetTracks.ifEmpty { displayedTracks },
                                 profiles = encoderProfiles.ifEmpty { ConverterDefaults.builtInProfiles },
-                                availableDspChains = listOf(dspChain),
-                                onPickOutputDirectory = onPickFolder,
+                                initialOutputDirectory = converterOutputDir,
+                                availableDspChains = savedDspChains,
+                                onPickOutputDirectory = onPickConverterOutputDir,
                                 onSaveProfile = { profile ->
                                     scope.launch { container.encoderProfileRepository.saveProfile(profile) }
                                 },
@@ -1141,7 +1302,44 @@ private fun FoonixAppRoot(
                             AppRoute.TAG_EDITOR -> TagEditorScreen(
                                 tracks = toolTargetTracks.ifEmpty { currentTrack?.let(::listOf).orEmpty() },
                                 onSaveTags = { updated ->
-                                    scope.launch { container.trackRepository.upsertTracks(updated) }
+                                    scope.launch {
+                                        val (ok, fail) = container.writeTracksTagsToDiskAndDb(updated)
+                                        Toast.makeText(context, "Saved tags ($ok written to file, $fail failed)", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onEmbedArtwork = { targets -> onPickEmbedArtwork(targets) },
+                                onExtractArtwork = { targets ->
+                                    scope.launch(Dispatchers.IO) {
+                                        val first = targets.firstOrNull() ?: return@launch
+                                        val bytes = container.tagLibReader.readEmbeddedArt(first.path)
+                                        if (bytes != null && bytes.isNotEmpty() && first.directoryPath.isNotBlank()) {
+                                            val out = File(first.directoryPath, "cover.jpg")
+                                            runCatching { out.writeBytes(bytes) }
+                                            withContext(Dispatchers.Main) {
+                                                Toast.makeText(context, "Extracted artwork to ${out.name}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                onRemoveArtwork = { targets ->
+                                    scope.launch(Dispatchers.IO) {
+                                        var ok = 0
+                                        targets.forEach { if (container.tagLibReader.removeEmbeddedArt(it.path)) ok++ }
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(context, "Removed artwork from $ok/${targets.size} files", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                onLookupMusicBrainz = { targets ->
+                                    scope.launch {
+                                        val enriched = targets.mapNotNull { container.lookupMusicBrainzTags(it) }
+                                        if (enriched.isNotEmpty()) {
+                                            container.writeTracksTagsToDiskAndDb(enriched)
+                                            Toast.makeText(context, "Updated ${enriched.size} track(s) from MusicBrainz", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "No MusicBrainz match found", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 },
                             )
                             AppRoute.QUICK_TAGGER -> QuickTaggerScreen(
@@ -1153,7 +1351,10 @@ private fun FoonixAppRoot(
                                         val next = if (append) (existing + value).distinct() else listOf(value)
                                         t.copy(extraTags = t.extraTags + (field to next))
                                     }
-                                    scope.launch { container.trackRepository.upsertTracks(updated) }
+                                    scope.launch {
+                                        container.writeTracksTagsToDiskAndDb(updated)
+                                        Toast.makeText(context, "Applied $field=$value to ${updated.size} track(s)", Toast.LENGTH_SHORT).show()
+                                    }
                                 },
                             )
                             AppRoute.FILE_OPS -> FileOpsScreen(
@@ -1162,7 +1363,11 @@ private fun FoonixAppRoot(
                                     val targets = toolTargetTracks.ifEmpty { displayedTracks }
                                     scope.launch(Dispatchers.IO) {
                                         val plan = container.fileOpsEngine.plan(preset, targets)
-                                        container.fileOpsEngine.execute(plan, preset.removeEmptyFolders)
+                                        val res = container.fileOpsEngine.execute(plan, preset.removeEmptyFolders)
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(context, "FileOps done: ${res.succeeded} ok, ${res.failed} failed", Toast.LENGTH_SHORT).show()
+                                        }
+                                        container.scanAllLibraryDirectories()
                                     }
                                 },
                             )
@@ -1225,6 +1430,13 @@ private fun FoonixAppRoot(
                                 pendingQueue = pendingScrobbles,
                                 onSaveAccount = { acc ->
                                     scrobbleAccounts = scrobbleAccounts.map { if (it.service == acc.service) acc else it }
+                                    container.activeScrobbleConfigs = scrobbleAccounts.associate { a ->
+                                        a.service to ScrobblerAccountConfig(
+                                            service = a.service,
+                                            enabled = a.enabled,
+                                            sessionKeyOrToken = a.apiTokenOrKey,
+                                        )
+                                    }
                                 },
                                 onRetryQueue = {
                                     scope.launch {
@@ -1235,8 +1447,10 @@ private fun FoonixAppRoot(
                                                 sessionKeyOrToken = a.apiTokenOrKey,
                                             )
                                         }
-                                        container.scrobblerService.flushQueue(map)
+                                        container.activeScrobbleConfigs = map
+                                        val sent = container.scrobblerService.flushQueue(map)
                                         container.refreshPendingScrobbles()
+                                        Toast.makeText(context, "Flushed $sent scrobble(s)", Toast.LENGTH_SHORT).show()
                                     }
                                 },
                             )
@@ -1244,6 +1458,8 @@ private fun FoonixAppRoot(
                                 initialConfig = nowPlayingExportCfg,
                                 onSave = { cfg ->
                                     nowPlayingExportCfg = cfg
+                                    container.activeNowPlayingExportConfig = cfg
+                                    scope.launch { container.preferenceRepository.set("now_playing_export_json", json.encodeToString(cfg)) }
                                     if (cfg.httpServerEnabled) {
                                         container.nowPlayingExporter.startHttpServer(cfg.httpPort)
                                     } else {
@@ -1261,6 +1477,8 @@ private fun FoonixAppRoot(
                                 initialConfig = discordCfg,
                                 onSave = { cfg ->
                                     discordCfg = cfg
+                                    container.activeDiscordConfig = cfg
+                                    scope.launch { container.preferenceRepository.set("discord_config_json", json.encodeToString(cfg)) }
                                     if (cfg.enabled && cfg.relayGatewayUrl.startsWith("http")) {
                                         scope.launch {
                                             container.discordPresenceService.pushPresence(
@@ -1295,7 +1513,7 @@ private fun FoonixAppRoot(
                                     outputConfig = outputConfig,
                                     themeConfig = themeConfig,
                                     dspChain = dspChain,
-                                    savedDspChains = listOf(dspChain),
+                                    savedDspChains = savedDspChains,
                                     eqConfig = equaliser,
                                     libraryDirs = libraryDirs,
                                     plugins = managedPluginEntries,
@@ -1310,15 +1528,19 @@ private fun FoonixAppRoot(
                                 ),
                                 sampleTrack = currentTrack ?: allTracks.firstOrNull(),
                                 initialPage = settingsInitialPage,
-                                onUpdateOutputConfig = { container.playbackController.setOutputConfig(it) },
+                                onUpdateOutputConfig = { container.persistOutputConfig(it) },
                                 onUpdateThemeConfig = { next ->
                                     themeConfig = next
                                     scope.launch {
                                         container.preferenceRepository.set("theme_config_json", json.encodeToString(next))
                                     }
                                 },
-                                onUpdateDspChain = { container.playbackController.setDspChain(it) },
-                                onUpdateEq = { container.playbackController.setEqualiser(it) },
+                                onUpdateDspChain = { container.persistDspChain(it) },
+                                onSaveNamedDspChain = { chain ->
+                                    scope.launch { container.saveNamedDspChain(chain) }
+                                    Toast.makeText(context, "Saved DSP chain: ${chain.name}", Toast.LENGTH_SHORT).show()
+                                },
+                                onUpdateEq = { container.persistEqualiser(it) },
                                 onTogglePlugin = { id, enabled ->
                                     scope.launch { container.pluginManager.setEnabled(id, enabled) }
                                 },
@@ -1328,18 +1550,48 @@ private fun FoonixAppRoot(
                                 onRescanExternalPlugins = { container.refreshExternalPlugins() },
                                 onAddLibraryFolder = onPickFolder,
                                 onRemoveLibraryFolder = { dir ->
-                                    scope.launch { container.trackRepository.removeLibraryDir(dir.id) }
+                                    scope.launch {
+                                        container.trackRepository.removeLibraryDir(dir.id)
+                                        container.restartLibraryWatcher()
+                                    }
                                 },
                                 onRescanLibrary = onStartScan,
                                 onRequestAllFilesAccess = onRequestAllFilesAccess,
                                 onRequestMediaAudioPermission = onRequestMediaPermission,
                                 onOpenLayoutEditor = { onRouteChange(AppRoute.LAYOUT_EDITOR) },
+                                onApplyPreset = { presetId ->
+                                    FoonixPresets.byId(presetId)?.let { preset ->
+                                        onLayoutChange(preset)
+                                        Toast.makeText(context, "Applied layout: ${preset.name}", Toast.LENGTH_SHORT).show()
+                                        onRouteChange(AppRoute.HOME)
+                                    }
+                                },
+                                onUpdateFollowCursor = { enabled ->
+                                    container.playbackController.setFollowCursor(enabled)
+                                    scope.launch { container.preferenceRepository.set("follow_cursor", enabled.toString()) }
+                                },
+                                onUpdateStopAfterCurrent = { enabled ->
+                                    container.playbackController.setStopAfterCurrent(enabled)
+                                },
+                                onUpdateCrossfadeMs = { ms ->
+                                    container.playbackController.setCrossfadeMs(ms)
+                                    scope.launch { container.preferenceRepository.set("crossfade_ms", ms.toString()) }
+                                },
+                                onUpdateHardwareKeys = { enabled ->
+                                    doubleTapVolNext = enabled
+                                    onHardwareKeysChanged(enabled)
+                                },
+                                onUpdateKeepScreenOn = { enabled ->
+                                    keepScreenOn = enabled
+                                    onKeepScreenOnChanged(enabled)
+                                },
                                 onStartSleepTimer = { mins ->
                                     if (mins <= 0) container.playbackController.cancelSleepTimer()
                                     else container.playbackController.startSleepTimer(mins * 60_000L)
                                 },
                                 onUpdateLocale = onUpdateLocale,
                             )
+                        }
                         }
                     }
                     }
@@ -1353,7 +1605,7 @@ private fun FoonixAppRoot(
                 ) {
                     NowPlayingSheet(
                         playbackState = playbackState,
-                        artwork = ArtworkSet(),
+                        artwork = currentArtworkSet,
                         waveBarData = currentWaveBar,
                         sleepTimerRemainingMinutes = sleepMinutes,
                         gaplessEnabled = outputConfig.gaplessEnabled,
@@ -1366,20 +1618,59 @@ private fun FoonixAppRoot(
                         onToggleStopAfterCurrent = {
                             container.playbackController.setStopAfterCurrent(!playbackState.stopAfterCurrent)
                         },
+                        onRatingChange = { r ->
+                            currentTrack?.let { t ->
+                                val updated = t.copy(rating = r)
+                                container.playbackController.updateCurrentTrack(updated)
+                                scope.launch { container.trackRepository.upsertTracks(listOf(updated)) }
+                            }
+                        },
+                        onToggleFavorite = {
+                            currentTrack?.let { t ->
+                                val nextRating = if (t.rating >= 4.5f) 0f else 5f
+                                val updated = t.copy(rating = nextRating)
+                                container.playbackController.updateCurrentTrack(updated)
+                                scope.launch { container.trackRepository.upsertTracks(listOf(updated)) }
+                            }
+                        },
+                        onVolumeChange = { container.playbackController.setVolume(it) },
                         onSetSleepTimerMinutes = { mins ->
                             if (mins == null || mins <= 0) container.playbackController.cancelSleepTimer()
                             else container.playbackController.startSleepTimer(mins * 60_000L)
                         },
-                        onOpenLyrics = {
+                        onOpenQueue = {
                             showNowPlaying = false
+                            onRouteChange(AppRoute.QUEUE)
+                        },
+                        onOpenLyrics = {
                             currentTrack?.let { t ->
                                 scope.launch {
                                     currentLyrics = container.lyricsProviderService.findLyrics(t, allowNetwork = true)
                                 }
                             }
-                            onRouteChange(AppRoute.VISUALISER)
                         },
                         onOpenQuickDsp = { showQuickDsp = true },
+                        lyricsContent = {
+                            LyricsView(
+                                lyrics = currentLyrics,
+                                positionMs = playbackState.positionMs,
+                                onSeekTo = { container.playbackController.seekTo(it) },
+                                onFetchOnline = {
+                                    currentTrack?.let { t ->
+                                        scope.launch {
+                                            currentLyrics = container.lyricsProviderService.findLyrics(t, allowNetwork = true)
+                                        }
+                                    }
+                                },
+                                onSaveLyrics = { doc ->
+                                    scope.launch { container.lyricsProviderService.saveCustomLyrics(doc) }
+                                    currentLyrics = doc
+                                },
+                            )
+                        },
+                        visualiserContent = {
+                            SpectrumVisualiser(frame = analysisFrame, modifier = Modifier.fillMaxSize())
+                        },
                     )
                 }
 
@@ -1427,7 +1718,10 @@ private fun FoonixAppRoot(
                     PlaylistIoSheet(
                         playlistName = activeName,
                         trackCount = displayedTracks.size,
-                        onImport = { showPlaylistIoSheet = false },
+                        onImport = {
+                            showPlaylistIoSheet = false
+                            onImportPlaylist()
+                        },
                         onExport = { fmt, _ ->
                             showPlaylistIoSheet = false
                             scope.launch(Dispatchers.IO) {
@@ -1435,6 +1729,9 @@ private fun FoonixAppRoot(
                                 val content = org.foonix.core.storage.PlaylistCodec.write(displayedTracks, format, activeName)
                                 val outFile = File(context.getExternalFilesDir(null) ?: context.filesDir, "$activeName.${fmt.ext}")
                                 runCatching { outFile.writeText(content, Charsets.UTF_8) }
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Exported ${outFile.name}", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         },
                         onDismiss = { showPlaylistIoSheet = false },

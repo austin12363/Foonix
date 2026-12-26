@@ -99,4 +99,39 @@ class ConverterControllerTest {
         assertTrue(cue.contains("TRACK 02 AUDIO"))
         assertTrue(cue.contains("INDEX 01 02:00:00"))
     }
+
+    @Test
+    fun passesDspChainJsonAndReplayGainInNativePayload() {
+        var capturedJson = ""
+        val fakeEngine = object : ConversionEngineAdapter {
+            override fun startConversion(jobJson: String): Boolean {
+                capturedJson = jobJson
+                return true
+            }
+            override fun getConversionProgressJson(jobId: String): String =
+                """{"jobId":"$jobId","status":"COMPLETED","overallProgress":1.0,"completedTracks":1,"totalTracks":1}"""
+            override fun cancelConversion(jobId: String) {}
+        }
+        val controller = ConverterController(
+            engine = fakeEngine,
+            fileExists = { false },
+            dspChainResolver = { id -> """{"id":"${id ?: "default"}","enabled":true,"nodes":[]}""" },
+        )
+        val rgTrack = track1.copy(replayGainTrackGain = -5.5f, replayGainTrackPeak = 0.88f)
+        val req = ConversionRequest(
+            id = "job-dsp-rg",
+            tracks = listOf(rgTrack),
+            encoderProfile = flacProfile,
+            outputDirectory = "/tmp/foonix-conv-unit-test",
+            outputPattern = "%title%",
+            applyReplayGain = true,
+            applyDspChain = true,
+            dspChainId = "my-chain",
+        )
+        controller.start(req)
+        assertTrue(capturedJson.contains("my-chain"))
+        assertTrue(capturedJson.contains("-5.5"))
+        assertTrue(capturedJson.contains("0.88"))
+        assertTrue(capturedJson.contains("\"sourcePath\""))
+    }
 }

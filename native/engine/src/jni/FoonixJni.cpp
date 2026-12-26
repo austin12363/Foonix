@@ -38,6 +38,24 @@ jstring stdToJstring(JNIEnv* env, const std::string& s) {
     return env->NewStringUTF(s.c_str());
 }
 
+foonix::TrackOpenRequest parseTrackRequest(
+    JNIEnv* env, jstring path, jint subsong, jlong offsetMs, jlong durationMs) {
+    foonix::TrackOpenRequest req;
+    const std::string raw = jstringToStd(env, path);
+    const auto sep = raw.find("::");
+    if (sep != std::string::npos) {
+        req.archivePath = raw.substr(0, sep);
+        req.archiveEntry = raw.substr(sep + 2);
+        req.path = req.archivePath;
+    } else {
+        req.path = raw;
+    }
+    req.subsong = static_cast<int32_t>(subsong);
+    req.startMs = static_cast<int64_t>(offsetMs);
+    req.endMs = (durationMs > 0) ? (req.startMs + static_cast<int64_t>(durationMs)) : 0;
+    return req;
+}
+
 } // namespace
 
 extern "C" {
@@ -69,12 +87,7 @@ Java_org_foonix_core_engine_FoonixNativeBridge_nativeOpenTrack(
     JNIEnv* env, jobject, jstring path, jint subsong, jlong offsetMs, jlong durationMs) {
     auto* eng = getEngine();
     if (!eng) return JNI_FALSE;
-    foonix::TrackOpenRequest req;
-    req.path = jstringToStd(env, path);
-    req.subsong = static_cast<int32_t>(subsong);
-    req.startMs = static_cast<int64_t>(offsetMs);
-    req.endMs = (durationMs > 0) ? (req.startMs + static_cast<int64_t>(durationMs)) : 0;
-    return eng->openTrack(req) ? JNI_TRUE : JNI_FALSE;
+    return eng->openTrack(parseTrackRequest(env, path, subsong, offsetMs, durationMs)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -82,12 +95,7 @@ Java_org_foonix_core_engine_FoonixNativeBridge_nativePreloadNextTrack(
     JNIEnv* env, jobject, jstring path, jint subsong, jlong offsetMs, jlong durationMs) {
     auto* eng = getEngine();
     if (!eng) return JNI_FALSE;
-    foonix::TrackOpenRequest req;
-    req.path = jstringToStd(env, path);
-    req.subsong = static_cast<int32_t>(subsong);
-    req.startMs = static_cast<int64_t>(offsetMs);
-    req.endMs = (durationMs > 0) ? (req.startMs + static_cast<int64_t>(durationMs)) : 0;
-    return eng->preloadNextTrack(req) ? JNI_TRUE : JNI_FALSE;
+    return eng->preloadNextTrack(parseTrackRequest(env, path, subsong, offsetMs, durationMs)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

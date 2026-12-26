@@ -376,15 +376,42 @@ private fun formatFreq(hz: Float): String =
         if (k == k.toInt().toFloat()) "${k.toInt()} kHz" else String.format(Locale.ROOT, "%.1f kHz", k)
     } else if (hz == hz.toInt().toFloat()) "${hz.toInt()} Hz" else String.format(Locale.ROOT, "%.1f Hz", hz)
 
+fun parseAutoEqText(raw: String, currentName: String = "AutoEQ"): EqualiserConfig? {
+    var preamp = 0f
+    val bands = mutableListOf<EqBand>()
+    val preampRegex = Regex("""Preamp:\s*([+-]?\d+(?:\.\d+)?)\s*dB""", RegexOption.IGNORE_CASE)
+    val filterRegex = Regex(
+        """Filter\s+\d+:\s*ON\s+\S+\s+Fc\s+(\d+(?:\.\d+)?)\s*Hz\s+Gain\s+([+-]?\d+(?:\.\d+)?)\s*dB(?:\s+Q\s+(\d+(?:\.\d+)?))?""",
+        RegexOption.IGNORE_CASE,
+    )
+    for (line in raw.lineSequence()) {
+        preampRegex.find(line)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { preamp = it }
+        filterRegex.find(line)?.let { m ->
+            val fc = m.groupValues[1].toFloatOrNull() ?: return@let
+            val gain = m.groupValues[2].toFloatOrNull() ?: return@let
+            val q = m.groupValues.getOrNull(3)?.toFloatOrNull() ?: 1.41f
+            bands.add(EqBand(frequencyHz = fc, gainDb = gain.coerceIn(-12f, 12f), qFactor = q.coerceIn(0.25f, 10f)))
+        }
+    }
+    if (bands.isEmpty()) return null
+    return EqualiserConfig(
+        enabled = true,
+        name = currentName,
+        preampDb = preamp.coerceIn(-12f, 12f),
+        bands = bands,
+    )
+}
+
 val defaultDspChain: DspChainConfig = DspChainConfig(
     id = "default",
     name = "Default",
     enabled = true,
     nodes = listOf(
         DspNodeConfig("eq", "equaliser", "Equaliser", enabled = false),
-        DspNodeConfig("crossfeed", "crossfeed", "Crossfeed (BS2B)", enabled = false),
-        DspNodeConfig("resampler", "resampler", "Resampler (SoXR)", enabled = false),
+        DspNodeConfig("soxr", "sox_resampler", "SoX Resampler", enabled = false),
+        DspNodeConfig("soundtouch", "soundtouch", "SoundTouch (Tempo / Pitch)", enabled = false),
         DspNodeConfig("skipsilence", "skipsilence", "Skip Silence", enabled = false),
-        DspNodeConfig("limiter", "limiter", "Limiter / Compressor", enabled = true),
+        DspNodeConfig("downmix_mono", "downmix_mono", "Downmix to Mono", enabled = false),
+        DspNodeConfig("limiter", "limiter", "Peak Limiter", enabled = true),
     ),
 )

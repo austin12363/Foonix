@@ -77,6 +77,18 @@ AudioConverter::~AudioConverter() {
     }
 }
 
+static std::pair<std::string, std::string> splitArchivePath(const std::string& path) {
+    const auto sep = path.find("::");
+    if (sep == std::string::npos) return {path, ""};
+    return {path.substr(0, sep), path.substr(sep + 2)};
+}
+
+static std::string makeTempAudioPath(const std::string& finalOutputPath) {
+    std::filesystem::path p(finalOutputPath);
+    // Preserve file extension at the end so TagLib detects the exact container/codec format!
+    return (p.parent_path() / (".foonix_tmp_" + p.filename().string())).string();
+}
+
 bool AudioConverter::transcodeSingleTrack(
     const ConversionTrackItem& item,
     const EncoderProfileSpec& profile,
@@ -85,7 +97,10 @@ bool AudioConverter::transcodeSingleTrack(
     std::function<void(float progress)> onProgress,
     std::string& outError) {
 #if defined(FOONIX_HAS_FFMPEG)
-    auto dec = DecoderRegistry::instance().createDecoder(item.inputPath, "", "", item.subsong);
+    const auto [rawArchPath, archEntry] = splitArchivePath(item.inputPath);
+    const std::string openPath = archEntry.empty() ? item.inputPath : rawArchPath;
+    auto dec = DecoderRegistry::instance().createDecoder(
+        openPath, archEntry.empty() ? "" : rawArchPath, archEntry, item.subsong);
     if (!dec) {
         outError = "No decoder for: " + item.inputPath;
         return false;
@@ -95,12 +110,16 @@ bool AudioConverter::transcodeSingleTrack(
     decOpts.subsong = item.subsong;
     decOpts.startMs = item.offsetMs;
     decOpts.endMs = (item.durationMs > 0) ? (item.offsetMs + item.durationMs) : 0;
+    if (!archEntry.empty()) {
+        decOpts.archivePath = rawArchPath;
+        decOpts.archiveEntry = archEntry;
+    }
     if (jobSpec.previewDurationMs > 0) {
         const int64_t previewEnd = item.offsetMs + jobSpec.previewDurationMs;
         if (decOpts.endMs == 0 || previewEnd < decOpts.endMs) decOpts.endMs = previewEnd;
     }
 
-    if (!dec->open(item.inputPath, decOpts)) {
+    if (!dec->open(openPath, decOpts)) {
         outError = "Failed to open input: " + dec->lastError();
         return false;
     }
@@ -129,7 +148,7 @@ bool AudioConverter::transcodeSingleTrack(
     if (finalPath.has_parent_path()) {
         std::filesystem::create_directories(finalPath.parent_path(), ec);
     }
-    const std::string tempPath = item.outputPath + ".foonix_tmp";
+    const std::string tempPath = makeTempAudioPath(item.outputPath);
     const std::string muxName = EncoderRegistry::instance().resolveFfmpegMuxer(profile);
 
     AVFormatContext* outFmtCtx = nullptr;
@@ -379,25 +398,29 @@ bool AudioConverter::transcodeSingleTrack(
 #endif
 }
 
-bool AudioConverter::startJobFromJson(const std::string& jobJson) {
+bool AudioConverter::parseJobSpecFromJson(const std::string& jobJson, ConversionJobSpec& spec) {
     json::Value root;
     if (!json::parse(jobJson, root) || !root.isObject()) return false;
 
-    ConversionJobSpec spec;
+    spec = ConversionJobSpec{};
     spec.jobId = root.getString("jobId", root.getString("id", "job_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())));
     spec.preserveTags = root.getBool("preserveTags", true);
     spec.preserveCoverArt = root.getBool("preserveCoverArt", true);
     spec.applyReplayGain = root.getBool("applyReplayGain", false);
     spec.dspChainJson = root.getString("dspChainJson", "");
-    spec.targetSampleRateHz = root.getInt("targetSampleRateHz", 0);
-    spec.targetBitDepth = root.getInt("targetBitDepth", 0);
+    spec.targetSampleRateHz = root.getInt("targetSampleRateHz", root.getInt("sampleRateHz", 0));
+    spec.targetBitDepth = root.getInt("targetBitDepth", root.getInt("bitDepth", 0));
     spec.ditherEnabled = root.getBool("ditherEnabled", false);
     spec.parallelWorkers = std::clamp(root.getInt("parallelWorkers", 2), 1, 8);
-    spec.mergeToSingleFile = root.getBool("mergeToSingleFile", false);
+    const std::string modeStr = root.getString("mode", "");
+    spec.mergeToSingleFile = root.getBool(
+        "mergeToSingleFile",
+        modeStr == "SINGLE_MERGED_FILE" || modeStr == "MULTI_TRACK_IMAGE_CUE");
     spec.mergedOutputPath = root.getString("mergedOutputPath", "");
     spec.cueOutputPath = root.getString("cueOutputPath", "");
     spec.previewDurationMs = root.getInt64("previewDurationMs", 0);
 
+    // Support both nested encoderProfile object and Kotlin's flat NativeConversionPayload fields.
     if (const auto* prof = root.find("encoderProfile"); prof && prof->isObject()) {
         spec.profile.id = prof->getString("id");
         spec.profile.name = prof->getString("name");
@@ -412,20 +435,35 @@ bool AudioConverter::startJobFromJson(const std::string& jobJson) {
         spec.profile.channels = prof->getInt("channels", 0);
         spec.profile.vbr = prof->getBool("vbr", true);
         spec.profile.extraArgs = prof->getString("extraArgs", "");
+    } else {
+        spec.profile.id = root.getString("profileId", "");
+        spec.profile.name = root.getString("profileName", "");
+        spec.profile.codec = root.getString("codec", "flac");
+        spec.profile.container = root.getString("container", spec.profile.codec);
+        spec.profile.extension = root.getString("extension", spec.profile.codec);
+        spec.profile.isLossless = root.getBool("isLossless", false);
+        spec.profile.bitrateKbps = root.getInt("bitrateKbps", 0);
+        spec.profile.qualityLevel = root.getFloat("qualityLevel", 0.0f);
+        spec.profile.sampleRateHz = root.getInt("sampleRateHz", 0);
+        spec.profile.bitDepth = root.getInt("bitDepth", 0);
+        spec.profile.channels = root.getInt("channels", 0);
+        spec.profile.vbr = root.getBool("vbr", true);
+        spec.profile.extraArgs = root.getString("extraArgs", "");
     }
 
     if (const auto* items = root.find("items"); items && items->isArray()) {
         for (const auto& it : items->asArray()) {
             if (!it.isObject()) continue;
             ConversionTrackItem ti;
-            ti.trackKey = it.getString("trackKey", it.getString("inputPath"));
-            ti.inputPath = it.getString("inputPath");
+            ti.inputPath = it.getString("sourcePath", it.getString("inputPath"));
+            ti.trackKey = it.getString("trackKey", ti.inputPath);
             ti.outputPath = it.getString("outputPath");
             ti.subsong = it.getInt("subsong", -1);
             ti.offsetMs = it.getInt64("offsetMs", 0);
             ti.durationMs = it.getInt64("durationMs", 0);
-            ti.hasRgGain = it.find("rgGainDb") != nullptr;
-            ti.rgGainDb = it.getFloat("rgGainDb", 0.0f);
+            const auto* rgVal = it.find("rgGainDb");
+            ti.hasRgGain = (rgVal != nullptr && rgVal->isNumber());
+            ti.rgGainDb = ti.hasRgGain ? it.getFloat("rgGainDb", 0.0f) : 0.0f;
             ti.rgPeak = it.getFloat("rgPeak", 1.0f);
             if (!ti.inputPath.empty() && !ti.outputPath.empty()) {
                 spec.items.push_back(std::move(ti));
@@ -448,6 +486,15 @@ bool AudioConverter::startJobFromJson(const std::string& jobJson) {
         }
     }
 
+    if (spec.mergeToSingleFile && spec.mergedOutputPath.empty() && !spec.items.empty()) {
+        spec.mergedOutputPath = spec.items.front().outputPath;
+    }
+    return true;
+}
+
+bool AudioConverter::startJobFromJson(const std::string& jobJson) {
+    ConversionJobSpec spec;
+    if (!parseJobSpecFromJson(jobJson, spec)) return false;
     return startJob(spec);
 }
 
@@ -468,46 +515,248 @@ bool AudioConverter::startJob(const ConversionJobSpec& spec) {
     state->coordinatorThread = std::thread([state]() {
         const auto startTime = std::chrono::steady_clock::now();
         const int32_t total = static_cast<int32_t>(state->spec.items.size());
-        const int32_t workerCount = std::clamp(state->spec.parallelWorkers, 1, std::max(1, total));
-        std::atomic<size_t> nextIdx{0};
+        if (state->spec.mergeToSingleFile && state->spec.items.size() > 1) {
+#if defined(FOONIX_HAS_FFMPEG)
+            const std::string finalOut = state->spec.mergedOutputPath.empty()
+                                             ? state->spec.items.front().outputPath
+                                             : state->spec.mergedOutputPath;
+            std::filesystem::path finalPath(finalOut);
+            std::error_code ec;
+            if (finalPath.has_parent_path()) {
+                std::filesystem::create_directories(finalPath.parent_path(), ec);
+            }
+            const std::string tempPath = makeTempAudioPath(finalOut);
+            const std::string codecName = EncoderRegistry::instance().resolveFfmpegCodec(state->spec.profile);
+            const AVCodec* encCodec = avcodec_find_encoder_by_name(codecName.c_str());
+            if (!encCodec) encCodec = avcodec_find_encoder_by_name(state->spec.profile.codec.c_str());
+            const std::string muxName = EncoderRegistry::instance().resolveFfmpegMuxer(state->spec.profile);
 
-        auto workerFn = [&]() {
-            while (!state->cancelled.load(std::memory_order_acquire)) {
-                const size_t idx = nextIdx.fetch_add(1);
-                if (idx >= state->spec.items.size()) break;
-                const auto& item = state->spec.items[idx];
-                {
-                    std::lock_guard<std::mutex> lk(state->mutex);
-                    state->progress.trackKey = item.trackKey;
-                    state->progress.outputPath = item.outputPath;
-                }
-                std::string err;
-                const bool ok = transcodeSingleTrack(
-                    item, state->spec.profile, state->spec, state->cancelled,
-                    [&](float p) {
-                        std::lock_guard<std::mutex> lk(state->mutex);
-                        state->progress.trackProgress = p;
-                        const int32_t done = state->completed.load();
-                        state->progress.overallProgress = (static_cast<float>(done) + p) / static_cast<float>(std::max(1, total));
-                    },
-                    err);
-                if (ok) {
-                    const int32_t done = state->completed.fetch_add(1) + 1;
-                    std::lock_guard<std::mutex> lk(state->mutex);
-                    state->progress.completedTracks = done;
-                    state->progress.overallProgress = static_cast<float>(done) / static_cast<float>(std::max(1, total));
-                } else {
-                    state->failed.fetch_add(1);
-                    std::lock_guard<std::mutex> lk(state->mutex);
-                    state->progress.error = err;
+            // Probe first valid input to establish merged stream format
+            AudioFormat baseFmt{44100, 2, 32, SampleFormat::Float32};
+            for (const auto& item : state->spec.items) {
+                const auto [rawArch, entry] = splitArchivePath(item.inputPath);
+                const std::string openPath = entry.empty() ? item.inputPath : rawArch;
+                if (auto probe = DecoderRegistry::instance().createDecoder(openPath, entry.empty() ? "" : rawArch, entry, item.subsong)) {
+                    DecoderOpenOptions opts{item.subsong, item.offsetMs, (item.durationMs > 0) ? (item.offsetMs + item.durationMs) : 0, entry.empty() ? "" : rawArch, entry};
+                    if (probe->open(openPath, opts)) {
+                        baseFmt = probe->format();
+                        break;
+                    }
                 }
             }
-        };
 
-        std::vector<std::thread> workers;
-        workers.reserve(static_cast<size_t>(workerCount));
-        for (int32_t i = 0; i < workerCount; ++i) workers.emplace_back(workerFn);
-        for (auto& t : workers) t.join();
+            const int32_t outSampleRate = (state->spec.targetSampleRateHz > 0) ? state->spec.targetSampleRateHz
+                                          : (state->spec.profile.sampleRateHz > 0) ? state->spec.profile.sampleRateHz
+                                          : (codecName == "libopus" || codecName == "opus") ? 48000
+                                          : std::max(8000, baseFmt.sampleRate);
+            const int32_t outChannels = (state->spec.profile.channels > 0) ? std::clamp(state->spec.profile.channels, 1, 2)
+                                                                           : std::clamp(baseFmt.channels, 1, 2);
+            const int32_t targetBitDepth = (state->spec.targetBitDepth > 0) ? state->spec.targetBitDepth
+                                           : (state->spec.profile.bitDepth > 0) ? state->spec.profile.bitDepth : 16;
+
+            AVFormatContext* outFmtCtx = nullptr;
+            if (encCodec && avformat_alloc_output_context2(&outFmtCtx, nullptr, muxName.empty() ? nullptr : muxName.c_str(), tempPath.c_str()) >= 0 && outFmtCtx) {
+                AVStream* stream = avformat_new_stream(outFmtCtx, nullptr);
+                AVCodecContext* encCtx = avcodec_alloc_context3(encCodec);
+                encCtx->sample_rate = outSampleRate;
+                av_channel_layout_default(&encCtx->ch_layout, outChannels);
+                encCtx->time_base = {1, outSampleRate};
+                encCtx->sample_fmt = (targetBitDepth == 16) ? AV_SAMPLE_FMT_S16 : AV_SAMPLE_FMT_FLTP;
+                const enum AVSampleFormat* fmts = nullptr;
+                int numFmts = 0;
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+                avcodec_get_supported_config(encCtx, encCodec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, reinterpret_cast<const void**>(&fmts), &numFmts);
+#else
+                fmts = encCodec->sample_fmts;
+#endif
+                if (fmts) {
+                    auto hasFmt = [&](AVSampleFormat f) {
+                        for (int i = 0; (numFmts > 0 ? i < numFmts : fmts[i] != AV_SAMPLE_FMT_NONE); ++i) {
+                            if (fmts[i] == f) return true;
+                        }
+                        return false;
+                    };
+                    if (targetBitDepth == 16 && hasFmt(AV_SAMPLE_FMT_S16)) encCtx->sample_fmt = AV_SAMPLE_FMT_S16;
+                    else if (targetBitDepth == 16 && hasFmt(AV_SAMPLE_FMT_S16P)) encCtx->sample_fmt = AV_SAMPLE_FMT_S16P;
+                    else if (targetBitDepth >= 24 && hasFmt(AV_SAMPLE_FMT_S32)) encCtx->sample_fmt = AV_SAMPLE_FMT_S32;
+                    else if (hasFmt(AV_SAMPLE_FMT_FLTP)) encCtx->sample_fmt = AV_SAMPLE_FMT_FLTP;
+                    else if (hasFmt(AV_SAMPLE_FMT_S16)) encCtx->sample_fmt = AV_SAMPLE_FMT_S16;
+                    else if (fmts[0] != AV_SAMPLE_FMT_NONE) encCtx->sample_fmt = fmts[0];
+                }
+                if (state->spec.profile.bitrateKbps > 0 && !state->spec.profile.isLossless) {
+                    encCtx->bit_rate = static_cast<int64_t>(state->spec.profile.bitrateKbps) * 1000LL;
+                }
+                if (outFmtCtx->oformat->flags & AVFMT_GLOBALHEADER) {
+                    encCtx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+                }
+                bool openedOk = (avcodec_open2(encCtx, encCodec, nullptr) >= 0) &&
+                                (avcodec_parameters_from_context(stream->codecpar, encCtx) >= 0);
+                if (openedOk && !(outFmtCtx->oformat->flags & AVFMT_NOFILE)) {
+                    openedOk = avio_open(&outFmtCtx->pb, tempPath.c_str(), AVIO_FLAG_WRITE) >= 0;
+                }
+                if (openedOk) {
+                    stream->time_base = encCtx->time_base;
+                    openedOk = avformat_write_header(outFmtCtx, nullptr) >= 0;
+                }
+                if (openedOk) {
+                    const int frameSize = (encCtx->frame_size > 0) ? encCtx->frame_size : 1024;
+                    AVFrame* encFrame = av_frame_alloc();
+                    AVPacket* pkt = av_packet_alloc();
+                    encFrame->format = encCtx->sample_fmt;
+                    encFrame->sample_rate = encCtx->sample_rate;
+                    encFrame->nb_samples = frameSize;
+                    av_channel_layout_copy(&encFrame->ch_layout, &encCtx->ch_layout);
+                    av_frame_get_buffer(encFrame, 0);
+                    int64_t nextPts = 0;
+
+                    auto drainPackets = [&]() {
+                        while (avcodec_receive_packet(encCtx, pkt) == 0) {
+                            av_packet_rescale_ts(pkt, encCtx->time_base, stream->time_base);
+                            pkt->stream_index = stream->index;
+                            av_interleaved_write_frame(outFmtCtx, pkt);
+                            av_packet_unref(pkt);
+                        }
+                    };
+
+                    for (int32_t idx = 0; idx < total && !state->cancelled.load(); ++idx) {
+                        const auto& item = state->spec.items[static_cast<size_t>(idx)];
+                        {
+                            std::lock_guard<std::mutex> lk(state->mutex);
+                            state->progress.trackKey = item.trackKey;
+                            state->progress.outputPath = finalOut;
+                        }
+                        const auto [rawArch, entry] = splitArchivePath(item.inputPath);
+                        const std::string openPath = entry.empty() ? item.inputPath : rawArch;
+                        auto dec = DecoderRegistry::instance().createDecoder(openPath, entry.empty() ? "" : rawArch, entry, item.subsong);
+                        DecoderOpenOptions opts{item.subsong, item.offsetMs, (item.durationMs > 0) ? (item.offsetMs + item.durationMs) : 0, entry.empty() ? "" : rawArch, entry};
+                        if (!dec || !dec->open(openPath, opts)) {
+                            state->failed.fetch_add(1);
+                            continue;
+                        }
+                        const auto inFmt = dec->format();
+                        AVChannelLayout inLayout{};
+                        av_channel_layout_default(&inLayout, std::max(1, inFmt.channels));
+                        SwrContext* swr = nullptr;
+                        if (swr_alloc_set_opts2(&swr, &encCtx->ch_layout, encCtx->sample_fmt, encCtx->sample_rate,
+                                                &inLayout, AV_SAMPLE_FMT_FLT, inFmt.sampleRate, 0, nullptr) >= 0 && swr && swr_init(swr) >= 0) {
+                            std::vector<float> readBuf(static_cast<size_t>(frameSize) * std::max(1, inFmt.channels));
+                            std::vector<float> fifo;
+                            const size_t inCh = static_cast<size_t>(std::max(1, inFmt.channels));
+                            size_t got = 0;
+                            while (!state->cancelled.load() && (got = dec->readFrames(readBuf.data(), static_cast<size_t>(frameSize))) > 0) {
+                                fifo.insert(fifo.end(), readBuf.begin(), readBuf.begin() + static_cast<ptrdiff_t>(got * inCh));
+                                const size_t need = static_cast<size_t>(frameSize) * inCh;
+                                while (fifo.size() >= need) {
+                                    av_frame_make_writable(encFrame);
+                                    encFrame->nb_samples = frameSize;
+                                    encFrame->pts = nextPts;
+                                    nextPts += frameSize;
+                                    const uint8_t* ptr[1] = {reinterpret_cast<const uint8_t*>(fifo.data())};
+                                    swr_convert(swr, encFrame->extended_data, frameSize, ptr, frameSize);
+                                    if (avcodec_send_frame(encCtx, encFrame) >= 0) drainPackets();
+                                    fifo.erase(fifo.begin(), fifo.begin() + static_cast<ptrdiff_t>(need));
+                                }
+                            }
+                            if (!fifo.empty() && !state->cancelled.load()) {
+                                const int rem = static_cast<int>(fifo.size() / inCh);
+                                if (rem > 0) {
+                                    av_frame_make_writable(encFrame);
+                                    encFrame->nb_samples = rem;
+                                    encFrame->pts = nextPts;
+                                    nextPts += rem;
+                                    const uint8_t* ptr[1] = {reinterpret_cast<const uint8_t*>(fifo.data())};
+                                    swr_convert(swr, encFrame->extended_data, rem, ptr, rem);
+                                    if (avcodec_send_frame(encCtx, encFrame) >= 0) drainPackets();
+                                }
+                            }
+                        }
+                        if (swr) swr_free(&swr);
+                        av_channel_layout_uninit(&inLayout);
+                        const int32_t done = state->completed.fetch_add(1) + 1;
+                        std::lock_guard<std::mutex> lk(state->mutex);
+                        state->progress.completedTracks = done;
+                        state->progress.overallProgress = static_cast<float>(done) / static_cast<float>(std::max(1, total));
+                    }
+                    if (!state->cancelled.load()) {
+                        avcodec_send_frame(encCtx, nullptr);
+                        drainPackets();
+                        av_write_trailer(outFmtCtx);
+                    }
+                    av_packet_free(&pkt);
+                    av_frame_free(&encFrame);
+                } else {
+                    std::lock_guard<std::mutex> lk(state->mutex);
+                    state->progress.error = "Failed to initialize merged encoder stream";
+                }
+                if (!(outFmtCtx->oformat->flags & AVFMT_NOFILE) && outFmtCtx->pb) avio_closep(&outFmtCtx->pb);
+                avcodec_free_context(&encCtx);
+                avformat_free_context(outFmtCtx);
+
+                if (state->cancelled.load()) {
+                    std::filesystem::remove(tempPath, ec);
+                } else if (state->completed.load() > 0) {
+                    if (state->spec.preserveTags || state->spec.preserveCoverArt) {
+                        TagLibBridge::copyTagsAndArt(state->spec.items.front().inputPath, tempPath,
+                                                     state->spec.preserveTags, state->spec.preserveCoverArt);
+                    }
+                    std::filesystem::rename(tempPath, finalPath, ec);
+                    if (ec) {
+                        std::filesystem::remove(finalPath, ec);
+                        ec.clear();
+                        std::filesystem::rename(tempPath, finalPath, ec);
+                    }
+                }
+            } else {
+                if (outFmtCtx) avformat_free_context(outFmtCtx);
+                std::lock_guard<std::mutex> lk(state->mutex);
+                state->progress.error = "Merged encoder unavailable: " + codecName;
+            }
+#else
+            std::lock_guard<std::mutex> lk(state->mutex);
+            state->progress.error = "FFmpeg not compiled";
+#endif
+        } else {
+            const int32_t workerCount = std::clamp(state->spec.parallelWorkers, 1, std::max(1, total));
+            std::atomic<size_t> nextIdx{0};
+
+            auto workerFn = [&]() {
+                while (!state->cancelled.load(std::memory_order_acquire)) {
+                    const size_t idx = nextIdx.fetch_add(1);
+                    if (idx >= state->spec.items.size()) break;
+                    const auto& item = state->spec.items[idx];
+                    {
+                        std::lock_guard<std::mutex> lk(state->mutex);
+                        state->progress.trackKey = item.trackKey;
+                        state->progress.outputPath = item.outputPath;
+                    }
+                    std::string err;
+                    const bool ok = transcodeSingleTrack(
+                        item, state->spec.profile, state->spec, state->cancelled,
+                        [&](float p) {
+                            std::lock_guard<std::mutex> lk(state->mutex);
+                            state->progress.trackProgress = p;
+                            const int32_t done = state->completed.load();
+                            state->progress.overallProgress = (static_cast<float>(done) + p) / static_cast<float>(std::max(1, total));
+                        },
+                        err);
+                    if (ok) {
+                        const int32_t done = state->completed.fetch_add(1) + 1;
+                        std::lock_guard<std::mutex> lk(state->mutex);
+                        state->progress.completedTracks = done;
+                        state->progress.overallProgress = static_cast<float>(done) / static_cast<float>(std::max(1, total));
+                    } else {
+                        state->failed.fetch_add(1);
+                        std::lock_guard<std::mutex> lk(state->mutex);
+                        state->progress.error = err;
+                    }
+                }
+            };
+
+            std::vector<std::thread> workers;
+            workers.reserve(static_cast<size_t>(workerCount));
+            for (int32_t i = 0; i < workerCount; ++i) workers.emplace_back(workerFn);
+            for (auto& t : workers) t.join();
+        }
 
         const double elapsedSec = std::max(0.001, std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count());
         std::lock_guard<std::mutex> lk(state->mutex);

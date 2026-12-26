@@ -60,7 +60,8 @@ class AudioConverter {
 public:
     static AudioConverter& instance();
 
-    // Parse ConversionJobSpec from JSON (supports both Kotlin ConversionRequest and custom job payload).
+    // Parse ConversionJobSpec from JSON (supports both Kotlin NativeConversionPayload and nested profile payload).
+    static bool parseJobSpecFromJson(const std::string& jobJson, ConversionJobSpec& outSpec);
     bool startJobFromJson(const std::string& jobJson);
     bool startJob(const ConversionJobSpec& spec);
     void cancelJob(const std::string& jobId);

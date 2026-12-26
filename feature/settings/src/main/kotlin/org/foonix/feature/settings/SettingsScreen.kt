@@ -141,6 +141,12 @@ fun SettingsScreen(
     onRequestAllFilesAccess: () -> Unit = {},
     onRequestMediaAudioPermission: () -> Unit = {},
     onOpenLayoutEditor: () -> Unit = {},
+    onApplyPreset: (String) -> Unit = {},
+    onUpdateFollowCursor: (Boolean) -> Unit = {},
+    onUpdateStopAfterCurrent: (Boolean) -> Unit = {},
+    onUpdateCrossfadeMs: (Int) -> Unit = {},
+    onUpdateHardwareKeys: (Boolean) -> Unit = {},
+    onUpdateKeepScreenOn: (Boolean) -> Unit = {},
     onStartSleepTimer: (Int) -> Unit = {},
     onUpdateLocale: (String) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -192,10 +198,10 @@ fun SettingsScreen(
         } else {
             val subMod = Modifier.fillMaxSize().padding(padding)
             when (page) {
-                SettingsPage.GENERAL -> GeneralSettingsPage(state, subMod)
+                SettingsPage.GENERAL -> GeneralSettingsPage(state, onUpdateFollowCursor, subMod)
                 SettingsPage.LIBRARY -> LibrarySettingsPage(state, onAddLibraryFolder, onRemoveLibraryFolder, onRescanLibrary, subMod)
                 SettingsPage.STORAGE -> StoragePermissionsPage(state, onRequestAllFilesAccess, onRequestMediaAudioPermission, subMod)
-                SettingsPage.PLAYBACK -> PlaybackSettingsPage(state, onUpdateOutputConfig, subMod)
+                SettingsPage.PLAYBACK -> PlaybackSettingsPage(state, onUpdateOutputConfig, onUpdateStopAfterCurrent, onUpdateCrossfadeMs, subMod)
                 SettingsPage.OUTPUT -> AudioOutputPage(state.outputConfig, onUpdateOutputConfig, subMod)
                 SettingsPage.DSP_EQ -> DspEqSettingsSection(
                     dspChain = state.dspChain,
@@ -204,7 +210,10 @@ fun SettingsScreen(
                     onUpdateDspChain = onUpdateDspChain,
                     onSaveNamedChain = onSaveNamedDspChain,
                     onUpdateEq = onUpdateEq,
-                    onImportAutoEqText = onImportAutoEqText,
+                    onImportAutoEqText = { raw ->
+                        parseAutoEqText(raw)?.let(onUpdateEq)
+                        onImportAutoEqText(raw)
+                    },
                     modifier = subMod,
                 )
                 SettingsPage.PLUGINS -> PluginsManagerSection(
@@ -216,12 +225,12 @@ fun SettingsScreen(
                     onToggleExternalPlugin = onToggleExternalPlugin,
                     modifier = subMod,
                 )
-                SettingsPage.LAYOUT_THEME -> LayoutThemePage(state.themeConfig, onUpdateThemeConfig, onOpenLayoutEditor, subMod)
+                SettingsPage.LAYOUT_THEME -> LayoutThemePage(state.themeConfig, onUpdateThemeConfig, onOpenLayoutEditor, onApplyPreset, subMod)
                 SettingsPage.SCRIPTING -> ScriptingTesterPage(sampleTrack, subMod)
                 SettingsPage.CONVERTER -> ConverterDefaultsPage(state, subMod)
                 SettingsPage.LYRICS_SCROBBLER -> LyricsScrobblerPage(state, subMod)
-                SettingsPage.HARDWARE_KEYS -> HardwareKeysPage(state, subMod)
-                SettingsPage.SLEEP_WAKELOCK -> SleepTimerPage(state, onStartSleepTimer, subMod)
+                SettingsPage.HARDWARE_KEYS -> HardwareKeysPage(state, onUpdateHardwareKeys, subMod)
+                SettingsPage.SLEEP_WAKELOCK -> SleepTimerPage(state, onUpdateKeepScreenOn, onStartSleepTimer, subMod)
                 SettingsPage.LANGUAGE -> LanguageSwitcherPage(state.themeConfig.localeTag, onUpdateLocale, subMod)
                 SettingsPage.ABOUT -> AboutLicensesPage(subMod)
             }
@@ -230,12 +239,19 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun GeneralSettingsPage(state: SettingsUiState, modifier: Modifier) {
+private fun GeneralSettingsPage(
+    state: SettingsUiState,
+    onUpdateFollowCursor: (Boolean) -> Unit,
+    modifier: Modifier,
+) {
     var resume by remember { mutableStateOf(state.resumePlaybackOnStart) }
-    var followCursor by remember { mutableStateOf(state.followCursor) }
+    var followCursor by remember(state.followCursor) { mutableStateOf(state.followCursor) }
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsToggle("Resume playback queue on startup", resume) { resume = it }
-        SettingsToggle("Playback follows playlist cursor", followCursor) { followCursor = it }
+        SettingsToggle("Playback follows playlist cursor", followCursor) {
+            followCursor = it
+            onUpdateFollowCursor(it)
+        }
         Text("Foonix mobile mirrors desktop Fooyin v0.16.2 layout, scripting, DSP, and library semantics.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -314,16 +330,32 @@ private fun StoragePermissionsPage(state: SettingsUiState, onAllFiles: () -> Uni
 }
 
 @Composable
-private fun PlaybackSettingsPage(state: SettingsUiState, onUpdate: (OutputConfig) -> Unit, modifier: Modifier) {
+private fun PlaybackSettingsPage(
+    state: SettingsUiState,
+    onUpdate: (OutputConfig) -> Unit,
+    onUpdateStopAfterCurrent: (Boolean) -> Unit,
+    onUpdateCrossfadeMs: (Int) -> Unit,
+    modifier: Modifier,
+) {
     val cfg = state.outputConfig
-    var crossfade by remember { mutableIntStateOf(state.crossfadeMs) }
+    var crossfade by remember(state.crossfadeMs) { mutableIntStateOf(state.crossfadeMs) }
     var fadeStop by remember { mutableIntStateOf(state.fadeOnStopMs) }
-    var stopAfter by remember { mutableStateOf(state.stopAfterCurrent) }
+    var stopAfter by remember(state.stopAfterCurrent) { mutableStateOf(state.stopAfterCurrent) }
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsToggle("Gapless Playback", cfg.gaplessEnabled) { onUpdate(cfg.copy(gaplessEnabled = it)) }
-        SettingsToggle("Stop After Current Track", stopAfter) { stopAfter = it }
+        SettingsToggle("Stop After Current Track", stopAfter) {
+            stopAfter = it
+            onUpdateStopAfterCurrent(it)
+        }
         Text("Crossfade: ${crossfade} ms")
-        Slider(value = crossfade.toFloat(), onValueChange = { crossfade = it.toInt() }, valueRange = 0f..10000f)
+        Slider(
+            value = crossfade.toFloat(),
+            onValueChange = {
+                crossfade = it.toInt()
+                onUpdateCrossfadeMs(crossfade)
+            },
+            valueRange = 0f..10000f,
+        )
         Text("Fade on Pause: ${cfg.fadeOnPauseMs} ms")
         Slider(value = cfg.fadeOnPauseMs.toFloat(), onValueChange = { onUpdate(cfg.copy(fadeOnPauseMs = it.toInt())) }, valueRange = 0f..1000f)
         Text("Fade on Stop: $fadeStop ms")
@@ -387,8 +419,21 @@ private fun AudioOutputPage(cfg: OutputConfig, onUpdate: (OutputConfig) -> Unit,
 }
 
 @Composable
-private fun LayoutThemePage(cfg: ThemeConfig, onUpdate: (ThemeConfig) -> Unit, onOpenLayoutEditor: () -> Unit, modifier: Modifier) {
-    val presets = listOf("Fooyin Classic", "Modern Mini", "Album Wall", "Visualiser Studio", "Compact List", "OLED Night")
+private fun LayoutThemePage(
+    cfg: ThemeConfig,
+    onUpdate: (ThemeConfig) -> Unit,
+    onOpenLayoutEditor: () -> Unit,
+    onApplyPreset: (String) -> Unit,
+    modifier: Modifier,
+) {
+    val presets = listOf(
+        "simple" to "Simple",
+        "browser" to "Browser",
+        "gallery" to "Gallery",
+        "ember" to "Ember",
+        "obsidian" to "Obsidian",
+        "vision" to "Vision",
+    )
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Theme Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -397,7 +442,7 @@ private fun LayoutThemePage(cfg: ThemeConfig, onUpdate: (ThemeConfig) -> Unit, o
             }
         }
         SettingsToggle("Material You Dynamic Colors", cfg.useDynamicColors) { onUpdate(cfg.copy(useDynamicColors = it)) }
-        SettingsToggle("Album-Art Blur & Tinting", cfg.showCoverArtBlur) { onUpdate(cfg.copy(showCoverArtBlur = it)) }
+        SettingsToggle("Album-Art Dynamic Tinting", cfg.showCoverArtBlur) { onUpdate(cfg.copy(showCoverArtBlur = it)) }
         SettingsToggle("Compact Density Mode", cfg.compactMode) { onUpdate(cfg.copy(compactMode = it)) }
         OutlinedTextField(
             value = cfg.accentColorHex,
@@ -406,12 +451,15 @@ private fun LayoutThemePage(cfg: ThemeConfig, onUpdate: (ThemeConfig) -> Unit, o
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text("Layout Presets (6)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        presets.forEach { p ->
+        Text("Fooyin v0.16.2 Layout Presets (6)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        presets.forEach { (id, label) ->
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text(p, style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(onClick = onOpenLayoutEditor) { Text("Customize") }
+                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(onClick = { onApplyPreset(id) }) { Text("Apply") }
+                        OutlinedButton(onClick = onOpenLayoutEditor) { Text("Edit") }
+                    }
                 }
             }
         }
@@ -489,22 +537,37 @@ private fun LyricsScrobblerPage(state: SettingsUiState, modifier: Modifier) {
 }
 
 @Composable
-private fun HardwareKeysPage(state: SettingsUiState, modifier: Modifier) {
-    var doubleTapNext by remember { mutableStateOf(state.doubleTapVolumeNext) }
+private fun HardwareKeysPage(
+    state: SettingsUiState,
+    onUpdateHardwareKeys: (Boolean) -> Unit,
+    modifier: Modifier,
+) {
+    var doubleTapNext by remember(state.doubleTapVolumeNext) { mutableStateOf(state.doubleTapVolumeNext) }
     var longPressSeek by remember { mutableStateOf(state.longPressVolumeSeek) }
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsToggle("Double-tap headset / media button skips track", doubleTapNext) { doubleTapNext = it }
-        SettingsToggle("Long-press volume buttons skip prev/next when screen off", longPressSeek) { longPressSeek = it }
+        SettingsToggle("Volume button long-press skips track", doubleTapNext) {
+            doubleTapNext = it
+            onUpdateHardwareKeys(it)
+        }
+        SettingsToggle("Long-press volume buttons seek when screen off", longPressSeek) { longPressSeek = it }
         Text("Triple-tap play/pause restarts or goes to previous track.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun SleepTimerPage(state: SettingsUiState, onStartTimer: (Int) -> Unit, modifier: Modifier) {
-    var keepOn by remember { mutableStateOf(state.keepScreenOn) }
-    var selectedMin by remember { mutableIntStateOf(state.sleepTimerMinutes) }
+private fun SleepTimerPage(
+    state: SettingsUiState,
+    onUpdateKeepScreenOn: (Boolean) -> Unit,
+    onStartTimer: (Int) -> Unit,
+    modifier: Modifier,
+) {
+    var keepOn by remember(state.keepScreenOn) { mutableStateOf(state.keepScreenOn) }
+    var selectedMin by remember(state.sleepTimerMinutes) { mutableIntStateOf(state.sleepTimerMinutes) }
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsToggle("Keep Screen On (WakeLock during playback)", keepOn) { keepOn = it }
+        SettingsToggle("Keep Screen On (WakeLock during playback)", keepOn) {
+            keepOn = it
+            onUpdateKeepScreenOn(it)
+        }
         Text("Sleep Timer Countdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(0, 15, 30, 45, 60, 90, 120).forEach { m ->

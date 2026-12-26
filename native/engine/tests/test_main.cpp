@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "conversion/AudioConverter.h"
 #include "conversion/EncoderRegistry.h"
 #include "core/AudioAnalysisBus.h"
 #include "core/AudioClock.h"
@@ -242,6 +243,81 @@ void testRegistriesAndAnalysisBus() {
     CHECK(snap.peakLeftDb > -10.0f);
 }
 
+void testDspAliasesAndConverterPayloadParsing() {
+    ++gTestsRun;
+    const std::string aliasChain = R"({
+        "id": "alias-test",
+        "name": "Alias Test",
+        "enabled": true,
+        "nodes": [
+            {"id": "eq", "type": "equaliser", "displayName": "EQ", "enabled": false, "params": {}},
+            {"id": "sox", "type": "sox_resampler", "displayName": "SoXR", "enabled": false, "params": {}},
+            {"id": "st", "type": "soundtouch", "displayName": "ST", "enabled": false, "params": {}},
+            {"id": "ss", "type": "skipsilence", "displayName": "Skip", "enabled": false, "params": {}},
+            {"id": "dm", "type": "downmix_mono", "displayName": "Mono", "enabled": true, "params": {}},
+            {"id": "rs", "type": "reverse_stereo", "displayName": "Swap", "enabled": false, "params": {}},
+            {"id": "lim", "type": "limiter", "displayName": "Limiter", "enabled": true, "params": {}}
+        ]
+    })";
+    DspChain chain;
+    CHECK(chain.loadFromJson(aliasChain));
+    CHECK(chain.nodeCount() == 7);
+
+    // Verify Kotlin's exact flat NativeConversionPayload parses cleanly
+    const std::string kotlinPayload = R"({
+        "jobId": "job-42",
+        "codec": "libopus",
+        "container": "ogg",
+        "extension": "opus",
+        "isLossless": false,
+        "bitrateKbps": 192,
+        "qualityLevel": 0.0,
+        "sampleRateHz": 48000,
+        "bitDepth": 16,
+        "channels": 2,
+        "vbr": true,
+        "extraArgs": "",
+        "mode": "SINGLE_MERGED_FILE",
+        "preserveTags": true,
+        "preserveCoverArt": true,
+        "applyReplayGain": true,
+        "applyDspChain": true,
+        "dspChainId": "default",
+        "dspChainJson": "{\"id\":\"default\",\"nodes\":[]}",
+        "ditherEnabled": true,
+        "parallelWorkers": 4,
+        "previewDurationMs": 0,
+        "items": [
+            {
+                "trackKey": "/music/a.flac",
+                "sourcePath": "/music/a.flac",
+                "subsong": -1,
+                "offsetMs": 0,
+                "durationMs": 120000,
+                "outputPath": "/out/album.opus",
+                "skipped": false,
+                "rgGainDb": -4.2,
+                "rgPeak": 0.91
+            }
+        ]
+    })";
+    ConversionJobSpec spec;
+    CHECK(AudioConverter::parseJobSpecFromJson(kotlinPayload, spec));
+    CHECK(spec.jobId == "job-42");
+    CHECK(spec.profile.codec == "libopus");
+    CHECK(spec.profile.extension == "opus");
+    CHECK(spec.profile.bitrateKbps == 192);
+    CHECK(spec.mergeToSingleFile == true);
+    CHECK(spec.applyReplayGain == true);
+    CHECK(spec.ditherEnabled == true);
+    CHECK(spec.dspChainJson.find("default") != std::string::npos);
+    CHECK(spec.items.size() == 1);
+    CHECK(spec.items[0].inputPath == "/music/a.flac");
+    CHECK(spec.items[0].outputPath == "/out/album.opus");
+    CHECK(spec.items[0].hasRgGain == true);
+    CHECK(std::fabs(spec.items[0].rgGainDb - (-4.2f)) < 1e-3f);
+}
+
 } // namespace
 
 int main() {
@@ -252,6 +328,7 @@ int main() {
     testChannelMixDsp();
     testDspChainJson();
     testRegistriesAndAnalysisBus();
+    testDspAliasesAndConverterPayloadParsing();
 
     std::cout << "foonix_engine_tests: " << (gTestsRun - gTestsFailed) << "/" << gTestsRun << " passed\n";
     return gTestsFailed == 0 ? 0 : 1;

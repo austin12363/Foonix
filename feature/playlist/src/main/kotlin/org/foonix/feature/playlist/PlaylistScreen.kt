@@ -37,11 +37,13 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
@@ -105,6 +107,8 @@ fun PlaylistScreen(
     onScanReplayGain: (List<Track>) -> Unit = {},
     onVerifyTracks: (List<Track>) -> Unit = {},
     onShowTrackInfo: (List<Track>) -> Unit = {},
+    onScanLibrary: (() -> Unit)? = null,
+    onAddFolder: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     headerScript: String = "[%album artist% — ]%album%[ (%year%)]",
     rowTitleScript: String = "[%track%. ]%title%",
@@ -334,15 +338,38 @@ fun PlaylistScreen(
 
             if (sortedTracks.isEmpty()) {
                 Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.QueueMusic,
+                        contentDescription = null,
+                        modifier = Modifier.size(48.dp),
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                    )
                     Text(
-                        "Playlist is empty",
-                        style = MaterialTheme.typography.bodyLarge,
+                        "No tracks yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        "Scan your device music library or add a folder to get started.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (onScanLibrary != null || onAddFolder != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (onScanLibrary != null) {
+                                Button(onClick = onScanLibrary) { Text("Scan Library") }
+                            }
+                            if (onAddFolder != null) {
+                                OutlinedButton(onClick = onAddFolder) { Text("Add Folder") }
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
